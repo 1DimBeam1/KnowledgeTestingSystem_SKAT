@@ -1,14 +1,16 @@
-﻿@* Componenta/Page/AlgorithmEditorPage.razor *@
-@page "/algorithm-editor"
+﻿@page "/algorithm-editor"
 @page "/algorithm-editor/{AlgorithmId:int}"
 @inject NavigationManager NavigationManager
 @inject AlgorithmApiService AlgorithmService
-@inject IJSRuntime JSRuntime // Для потенциального взаимодействия с Monaco, если потребуется
+@inject IJSRuntime JSRuntime
 @rendermode InteractiveServer
 
 @using BlazorMonaco
 @using KnowledgeTestingSystem.Web.Services
+@using KnowledgeTestingSystem.Web.ViewModels
 @using System.ComponentModel.DataAnnotations
+
+@* Новая структура: 3 колонки — C# код | Псевдокод | Маппинг шагов *@
 
 <PageTitle>@(AlgorithmId.HasValue ? $"Редактирование: {algorithmName}" : "Новый алгоритм")</PageTitle>
 
@@ -34,7 +36,6 @@
     </div>
 }
 
-
 <!-- Модальное окно подтверждения удаления -->
 @if (showDeleteConfirmation)
 {
@@ -51,121 +52,176 @@
 }
 
 <div class="algo-editor-container">
-    <div class="algo-editor-header-controls">
-        <button class="algo-btn algo-btn-back" @onclick="NavigateBack">← Назад</button>
-        @if (AlgorithmId.HasValue)
-        {
-            <button class="algo-btn algo-btn-delete" @onclick="() => ConfirmDeleteAlgorithm(AlgorithmId.Value, algorithmName)">Удалить алгоритм</button>
-        }
-    </div>
-    <div class="algo-header-row">
-        <div class="algo-header-left">Алгоритм</div>
-        <div class="algo-header-right">Параметры</div>
+    <!-- Верхняя панель с названием -->
+    <div class="algo-editor-header">
+        <div class="algo-header-left">
+            <button class="algo-btn algo-btn-back" @onclick="NavigateBack">← Назад</button>
+        </div>
+        <div class="algo-header-center">
+            <div class="algo-name-inline">
+                <label for="algorithmName">Алгоритм:</label>
+                <input type="text" id="algorithmName" class="algo-name-input-inline" @bind="algorithmName" placeholder="Введите название" />
+            </div>
+        </div>
+        <div class="algo-header-right">
+            @if (AlgorithmId.HasValue)
+            {
+                <button class="algo-btn algo-btn-delete" @onclick="() => ConfirmDeleteAlgorithm(AlgorithmId.Value, algorithmName)">Удалить алгоритм</button>
+            }
+        </div>
     </div>
 
-    <div class="algo-main-content">
-        <div class="algo-left-column">
+    <!-- Основная область с 3 колонками -->
+    <div class="algo-three-columns">
+        <!-- Колонка 1: Исполняемый код C# -->
+        <div class="algo-column algo-column-code">
+            <div class="algo-column-header">Исполняемый код (C#)</div>
             <div class="algo-code-editor-area">
                 <StandaloneCodeEditor @ref="codeEditor"
                                       @key="editorKey"
-                                      Id="algoMonacoEditor"
-                                      ConstructionOptions="EditorConstructionOptions"
-                                      OnDidInit="EditorOnDidInit" />
+                                      Id="codeMonacoEditor"
+                                      ConstructionOptions="CodeEditorConstructionOptions"
+                                      OnDidInit="CodeEditorOnDidInit" />
             </div>
-            <div class="algo-description-section">
-                <div class="algo-description-input-row">
-                    <label for="algoDescFile">Описание алгоритма(файл):</label>
-                    <InputFile id="algoDescFile" OnChange="OnImageFileChange" accept=".jpg, .jpeg" />
-                </div>
-                <div class="algo-description-preview">
-                    @if (!string.IsNullOrEmpty(descriptionImagePreviewUrl))
-                    {
-                        <img src="@descriptionImagePreviewUrl" alt="Описание алгоритма" />
-                    }
-                    else
-                    {
-                        <div class="algo-no-preview">Предпросмотр описания</div>
-                    }
-                </div>
+            <div class="algo-editor-actions">
                 <button class="algo-btn algo-btn-compile" @onclick="CompileAlgorithm">Собрать</button>
                 @if (!string.IsNullOrWhiteSpace(compilationStatusMessage))
                 {
                     <div class="compilation-status @(isCodeCompiledSuccessfully ? "status-success" : "status-error")">
-                        @* Используем MarkupString для корректного отображения <br/> *@
                         @((MarkupString)compilationStatusMessage.Replace("\n", "<br/>"))
                     </div>
                 }
             </div>
         </div>
 
-        <div class="algo-right-column">
-            <div class="algo-param-group">
-                <label for="algorithmName">Название алгоритма:</label>
-                <input type="text" id="algorithmName" @bind="algorithmName" />
+        <!-- Колонка 2: Псевдокод -->
+        <div class="algo-column algo-column-pseudocode">
+            <div class="algo-column-header">Псевдокод (1 строка = 1 шаг)</div>
+            <div class="algo-pseudocode-editor-area">
+                <StandaloneCodeEditor @ref="pseudocodeEditor"
+                                      @key="pseudocodeEditorKey"
+                                      Id="pseudocodeMonacoEditor"
+                                      ConstructionOptions="PseudocodeEditorConstructionOptions"
+                                      OnDidInit="PseudocodeEditorOnDidInit" />
             </div>
+        </div>
 
-            <div class="algo-param-group">
-                <label>
-                    Шаги отслеживания переменных:
-                    <span class="help-tooltip" title="Укажите номер строки кода, в которой необходимо отслеживать шаг алгоритма и переменные для отслеживания. Описание должно иметь вид - Описание_шага: номер_шага_на_картинке ">❔</span>
-                </label>
-                @foreach (var stepModel in TrackingSteps)
-                {
-                    <div class="tracking-step-item" @key="stepModel.Id">
-                        <div class="tracking-step-header">
-                            <span>Шаг @stepModel.StepNumber</span>
-                            <button class="btn-remove-step" title="Удалить шаг" @onclick="() => RemoveTrackingStep(stepModel.Id)">❌</button>
-                        </div>
-                        <div class="form-group">
-                            <label for="@($"desc_{stepModel.Id}")">Описание шага:</label>
-                            <input type="text" id="@($"desc_{stepModel.Id}")" @bind="stepModel.Description" placeholder="Например: Ключ для вставки и счетчик: 3" />
-                        </div>
-                        <div class="form-group">
-                            <label for="@($"line_{stepModel.Id}")">Строка кода для отслеживания:</label>
-                            <input type="number" id="@($"line_{stepModel.Id}")" @bind="stepModel.LineNumberInCode" min="1" />
-                        </div>
-                        <div class="form-group">
-                            <label for="@($"vars_{stepModel.Id}")">Переменные (через запятую):</label>
-                            <input type="text" id="@($"vars_{stepModel.Id}")" @bind="stepModel.VariablesToTrackRaw" placeholder="Например: i, j, arr" />
-                        </div>
+        <!-- Колонка 3: Маппинг шагов и входные переменные -->
+        <div class="algo-column algo-column-mapping">
+            <div class="algo-mapping-columns-wrapper">
+                <!-- Секция маппинга -->
+                <div class="algo-section algo-mapping-section">
+                    <div class="algo-column-header">Маппинг шагов</div>
+                    <div class="algo-mapping-container">
+                        <div class="algo-mapping-table-wrapper">
+                            <table class="algo-mapping-table">
+                        <thead>
+                            <tr>
+                                <th>№ шага</th>
+                                <th>Строка псевдокода</th>
+                                <th>Строка кода C#</th>
+                                <th>Переменные</th>
+                                <th>Описание</th>
+                                <th></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var mappingStep in PseudoCodeMappingSteps)
+                            {
+                                <tr>
+                                    <td>@mappingStep.StepNumber</td>
+                                    <td>@mappingStep.PseudoCodeLine</td>
+                                    <td>
+                                        <input type="number" 
+                                               @bind="mappingStep.LineNumberInCode" 
+                                               min="1" 
+                                               class="mapping-input"
+                                               @bind:event="oninput" />
+                                    </td>
+                                    <td>
+                                        <input type="text" 
+                                               @bind="mappingStep.VariablesToTrackRaw" 
+                                               placeholder="i, j" 
+                                               class="mapping-input"
+                                               @bind:event="oninput" />
+                                    </td>
+                                    <td>
+                                        <input type="text" 
+                                               @bind="mappingStep.Description" 
+                                               placeholder="Описание шага" 
+                                               class="mapping-input"
+                                               @bind:event="oninput" />
+                                    </td>
+                                    <td>
+                                        <button class="btn-remove-step" 
+                                                title="Удалить шаг" 
+                                                @onclick="() => RemoveMappingStep(mappingStep.Id)">
+                                            ❌
+                                        </button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+                <button class="algo-btn btn-add-step" @onclick="AddMappingStep">Добавить шаг</button>
                     </div>
-                }
-                <button class="algo-btn btn-add-step" @onclick="AddTrackingStep">Добавить шаг отслеживания</button>
-            </div>
-
-            <div class="algo-param-group">
-                <label>
-                    Переменные с входными данными:
-                    <span class="help-tooltip" title="Укажите номер строки в коде, где инициализируется переменная, и имя переменной. Описание опционально для создания тестовых заданий.">❔</span>
-                </label>
-                <div class="input-setup-list">
-                    @* Добавляем контейнер для скролла, если нужно *@
+                </div>
+                
+                <!-- Секция входных переменных -->
+                <div class="algo-section algo-input-section">
+                    <div class="algo-column-header">Входные переменные</div>
+                    <div class="algo-input-variables-list">
+                <div class="algo-input-variables-list">
                     @foreach (var setup in DefaultInputSetups)
                     {
-                        <div class="tracking-step-item input-value-setup-item" @key="setup.Id">
-                            <div class="tracking-step-header">
-                                <span>Инициализация переменной</span>
-                                <button class="btn-remove-step" title="Удалить строку" @onclick="() => RemoveDefaultInputSetup(setup.Id)">❌</button>
+                        <div class="input-setup-item" @key="setup.Id">
+                            <div class="input-setup-header">
+                                <span>Инициализация</span>
+                                <button class="btn-remove-step" 
+                                        title="Удалить" 
+                                        @onclick="() => RemoveDefaultInputSetup(setup.Id)">
+                                    ❌
+                                </button>
                             </div>
-                            <div class="form-group">
-                                <label for="@($"input_line_{setup.Id}")">Строка кода инициализации:</label>
-                                <input type="number" id="@($"input_line_{setup.Id}")" @bind="setup.LineNumberInCode" min="1" />
-                            </div>
-                            <div class="form-group">
-                                <label for="@($"input_var_{setup.Id}")">Имя переменной:</label>
-                                <input type="text" id="@($"input_var_{setup.Id}")" @bind="setup.VariableName" placeholder="Например: arr" />
-                            </div>
-                            <div class="form-group">
-                                <label for="@($"input_desc_{setup.Id}")">Описание (опционально):</label>
-                                <input type="text" id="@($"input_desc_{setup.Id}")" @bind="setup.Description" placeholder="Например: Массив чисел" />
+                            <div class="input-setup-fields">
+                                <div class="input-field">
+                                    <label>Строка кода:</label>
+                                    <input type="number" 
+                                           @bind="setup.LineNumberInCode" 
+                                           min="1" 
+                                           class="mapping-input"
+                                           @bind:event="oninput" />
+                                </div>
+                                <div class="input-field">
+                                    <label>Имя переменной:</label>
+                                    <input type="text" 
+                                           @bind="setup.VariableName" 
+                                           placeholder="arr" 
+                                           class="mapping-input"
+                                           @bind:event="oninput" />
+                                </div>
+                                <div class="input-field">
+                                    <label>Описание (опц.):</label>
+                                    <input type="text" 
+                                           @bind="setup.Description" 
+                                           placeholder="Массив чисел" 
+                                           class="mapping-input"
+                                           @bind:event="oninput" />
+                                </div>
                             </div>
                         </div>
                     }
                 </div>
-                <button class="algo-btn btn-add-step" @onclick="AddDefaultInputSetup">Добавить переменную</button>
+                <button class="algo-btn btn-add-step btn-add-input" @onclick="AddDefaultInputSetup">Добавить переменную</button>
+                    </div>
+                </div>
             </div>
 
-            <button class="algo-btn algo-btn-add-algorithm" @onclick="ConfirmSaveAlgorithm">Сохранить алгоритм</button>
+            <!-- Кнопка сохранения -->
+            <div class="algo-save-section">
+                <button class="algo-btn algo-btn-save" @onclick="ConfirmSaveAlgorithm">Сохранить алгоритм</button>
+            </div>
         </div>
     </div>
 </div>
@@ -175,16 +231,20 @@
 
     //Редактор Monaco
     private StandaloneCodeEditor? codeEditor;
+    private StandaloneCodeEditor? pseudocodeEditor;
     private string editorKey = Guid.NewGuid().ToString();
+    private string pseudocodeEditorKey = Guid.NewGuid().ToString();
     private string currentCodeContent = "";
+    private string currentPseudoCodeContent = "";
 
     //Данные формы
     private string algorithmName = "";
     private IBrowserFile? selectedImageFile;
-    private string? descriptionImagePreviewUrl;
-    private string? existingPicPathOnApi; // Храним относительный путь к картинке с API
     private List<TrackingStepViewModel> TrackingSteps { get; set; } = new List<TrackingStepViewModel>();
     private List<InputValueSetupViewModel> DefaultInputSetups { get; set; } = new List<InputValueSetupViewModel>();
+    
+    // Маппинг псевдокод-строка → код-строка
+    private List<PseudoCodeMappingViewModel> PseudoCodeMappingSteps { get; set; } = new List<PseudoCodeMappingViewModel>();
 
     //Состояние UI
     private bool showSaveConfirmation = false;
@@ -235,33 +295,62 @@
     {
         algorithmName = "";
         currentCodeContent = "";
+        currentPseudoCodeContent = "";
         TrackingSteps.Clear();
         DefaultInputSetups.Clear();
+        PseudoCodeMappingSteps.Clear();
         selectedImageFile = null;
-        descriptionImagePreviewUrl = null;
-        existingPicPathOnApi = null;
         isCodeCompiledSuccessfully = false;
         compilationStatusMessage = "";
     }
 
+    // Синхронизация маппинга с количеством строк псевдокода
+    private void SyncMappingWithPseudoCode()
+    {
+        var lines = currentPseudoCodeContent
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .ToList();
+        
+        // Удаляем лишние шаги маппинга
+        while (PseudoCodeMappingSteps.Count > lines.Count)
+        {
+            PseudoCodeMappingSteps.RemoveAt(PseudoCodeMappingSteps.Count - 1);
+        }
+        
+        // Добавляем новые шаги маппинга
+        for (int i = 0; i < lines.Count; i++)
+        {
+            if (i >= PseudoCodeMappingSteps.Count)
+            {
+                PseudoCodeMappingSteps.Add(new PseudoCodeMappingViewModel
+                {
+                    StepNumber = i + 1,
+                    PseudoCodeLine = i + 1,
+                    LineNumberInCode = 1,
+                    VariablesToTrackRaw = "",
+                    Description = ""
+                });
+            }
+            else
+            {
+                PseudoCodeMappingSteps[i].StepNumber = i + 1;
+                PseudoCodeMappingSteps[i].PseudoCodeLine = i + 1;
+            }
+        }
+    }
+
     private async Task LoadAlgorithmDataAsync(int id)
     {
-        var algoInfoTask = AlgorithmService.GetAlgorithmInfoAsync(id);
-        var codeTask = AlgorithmService.GetAlgorithmSourceAsync(id);
-        var apiStepsTask = AlgorithmService.GetApiAlgorithmStepsAsync(id);
-        var apiVarsTask = AlgorithmService.GetApiTrackedVariablesAsync(id);
-
-        await Task.WhenAll(algoInfoTask, codeTask, apiStepsTask, apiVarsTask);
-
-        var algorithmInfo = await algoInfoTask;
-        currentCodeContent = (await codeTask) ?? $"// Код для AlgoID {id} не найден";
-        var apiAlgoSteps = await apiStepsTask;
-        var apiTrackedVariables = await apiVarsTask;
+        // Последовательная загрузка для избежания concurrency проблем с DbContext
+        var algorithmInfo = await AlgorithmService.GetAlgorithmInfoAsync(id);
+        currentCodeContent = await AlgorithmService.GetAlgorithmSourceAsync(id) ?? $"// Код для AlgoID {id} не найден";
+        var pseudoCodeData = await AlgorithmService.GetAlgorithmPseudoCodeAsync(id);
+        var apiAlgoSteps = await AlgorithmService.GetApiAlgorithmStepsAsync(id);
+        var apiTrackedVariables = await AlgorithmService.GetApiTrackedVariablesAsync(id);
 
         if (algorithmInfo != null)
         {
             algorithmName = algorithmInfo.AlgorithmName ?? "Без имени";
-            existingPicPathOnApi = algorithmInfo.PicPath; // Сохраняем путь для возможной загрузки картинки
         }
         else
         {
@@ -269,15 +358,13 @@
             Console.WriteLine($"AlgorithmEditorPage: Базовая информация для AlgoID {id} не найдена.");
         }
 
-        if (!string.IsNullOrEmpty(existingPicPathOnApi))
+        // Загружаем псевдокод
+        if (pseudoCodeData != null && !string.IsNullOrEmpty(pseudoCodeData.PseudoCode))
         {
-            var imageData = await AlgorithmService.GetAlgorithmPictureAsync(id); // Загружаем картинку
-            if (imageData != null)
-            {
-                descriptionImagePreviewUrl = $"data:image/jpeg;base64,{Convert.ToBase64String(imageData)}";
-            }
+            currentPseudoCodeContent = pseudoCodeData.PseudoCode;
         }
 
+        // Загружаем входные переменные (step 0)
         if (apiAlgoSteps != null && apiTrackedVariables != null)
         {
             var step0Api = apiAlgoSteps.FirstOrDefault(s => s.Step == 0);
@@ -296,27 +383,44 @@
                 }
             }
 
-            var regularStepsApi = apiAlgoSteps.Where(s => s.Step > 0).OrderBy(s => s.Step).ToList();
-            foreach (var stepApi in regularStepsApi)
+            // Загружаем шаги маппинга из псевдокода
+            if (pseudoCodeData?.Steps != null && pseudoCodeData.Steps.Any())
             {
-                var stepTrackedVars = apiTrackedVariables.Where(tv => tv.Step == stepApi.Step).Select(tv => tv.VarName ?? "").ToList();
-                int firstLineNumberForStep = apiTrackedVariables.FirstOrDefault(tv => tv.Step == stepApi.Step)?.LineNumber ?? 1;
-                TrackingSteps.Add(new TrackingStepViewModel
+                foreach (var stepDto in pseudoCodeData.Steps.OrderBy(s => s.StepNumber))
+                {
+                    var stepTrackedVars = apiTrackedVariables
+                        .Where(tv => tv.Step == stepDto.StepNumber)
+                        .Select(tv => tv.VarName ?? "")
+                        .ToList();
+                    
+                    int firstLineNumberForStep = apiTrackedVariables
+                        .FirstOrDefault(tv => tv.Step == stepDto.StepNumber)?.LineNumber ?? 1;
+
+                    PseudoCodeMappingSteps.Add(new PseudoCodeMappingViewModel
                     {
-                        StepNumber = stepApi.Step,
-                        Description = stepApi.Description ?? "",
+                        StepNumber = stepDto.StepNumber,
+                        PseudoCodeLine = stepDto.PseudoCodeLine,
                         LineNumberInCode = firstLineNumberForStep,
-                        VariablesToTrackRaw = string.Join(", ", stepTrackedVars)
+                        VariablesToTrackRaw = string.Join(", ", stepTrackedVars),
+                        Description = stepDto.Description
                     });
+                }
+            }
+            else
+            {
+                // Если нет данных о шагах, создаём маппинг на основе строк псевдокода
+                SyncMappingWithPseudoCode();
             }
         }
         else
         {
             Console.WriteLine($"AlgorithmEditorPage: Ошибка загрузки шагов или переменных для AlgoID {id}.");
+            // Создаём маппинг на основе строк псевдокода
+            SyncMappingWithPseudoCode();
         }
 
         if (!DefaultInputSetups.Any()) AddDefaultInputSetup();
-        if (!TrackingSteps.Any()) AddTrackingStep();
+        if (!PseudoCodeMappingSteps.Any()) AddMappingStep();
     }
 
     private Dictionary<string, string> ParseVariableDescriptions(string? combinedDescription)
@@ -342,15 +446,26 @@
             {
                 var buffer = new byte[selectedImageFile.Size];
                 await selectedImageFile.OpenReadStream(maxAllowedSize: 5 * 1024 * 1024).ReadAsync(buffer);
-                descriptionImagePreviewUrl = $"data:image/{selectedImageFile.ContentType};base64,{Convert.ToBase64String(buffer)}";
-                existingPicPathOnApi = null;
             }
             catch (Exception ex)
             {
                 Console.WriteLine($"Ошибка загрузки превью изображения: {ex.Message}");
-                descriptionImagePreviewUrl = null;
             }
         }
+    }
+
+    // Метод для получения псевдокода из редактора
+    private async Task<string> GetPseudoCodeFromEditor()
+    {
+        return pseudocodeEditor != null ? await pseudocodeEditor.GetValue() : currentPseudoCodeContent;
+    }
+
+    // Обновление маппинга при изменении псевдокода
+    private async Task OnPseudoCodeChanged()
+    {
+        currentPseudoCodeContent = await GetPseudoCodeFromEditor();
+        SyncMappingWithPseudoCode();
+        StateHasChanged();
     }
 
 
@@ -365,10 +480,35 @@
         if (stepToRemove != null)
         {
             TrackingSteps.Remove(stepToRemove);
-            // Перенумеровать оставшиеся шаги
             for (int i = 0; i < TrackingSteps.Count; i++)
             {
                 TrackingSteps[i].StepNumber = i + 1;
+            }
+        }
+    }
+
+    private void AddMappingStep()
+    {
+        PseudoCodeMappingSteps.Add(new PseudoCodeMappingViewModel
+        {
+            StepNumber = PseudoCodeMappingSteps.Count + 1,
+            PseudoCodeLine = PseudoCodeMappingSteps.Count + 1,
+            LineNumberInCode = 1,
+            VariablesToTrackRaw = "",
+            Description = ""
+        });
+    }
+
+    private void RemoveMappingStep(Guid stepId)
+    {
+        var stepToRemove = PseudoCodeMappingSteps.FirstOrDefault(s => s.Id == stepId);
+        if (stepToRemove != null)
+        {
+            PseudoCodeMappingSteps.Remove(stepToRemove);
+            for (int i = 0; i < PseudoCodeMappingSteps.Count; i++)
+            {
+                PseudoCodeMappingSteps[i].StepNumber = i + 1;
+                PseudoCodeMappingSteps[i].PseudoCodeLine = i + 1;
             }
         }
     }
@@ -388,13 +528,13 @@
     }
 
 
-    private StandaloneEditorConstructionOptions EditorConstructionOptions(StandaloneCodeEditor editor)
+    private StandaloneEditorConstructionOptions CodeEditorConstructionOptions(StandaloneCodeEditor editor)
     {
         return new StandaloneEditorConstructionOptions
             {
                 Language = "csharp",
                 Theme = "vs-dark",
-                Value = currentCodeContent, // Начальное значение при создании экземпляра редактора
+                Value = currentCodeContent,
                 AutomaticLayout = true,
                 ScrollBeyondLastLine = false,
                 LineNumbers = "on",
@@ -404,23 +544,35 @@
             };
     }
 
-
-    private async Task EditorOnDidInit()
+    private StandaloneEditorConstructionOptions PseudocodeEditorConstructionOptions(StandaloneCodeEditor editor)
     {
-        // Вызывается один раз для КАЖДОГО НОВОГО экземпляра StandaloneCodeEditor (созданного из-за смены @key)
+        return new StandaloneEditorConstructionOptions
+            {
+                Language = "plaintext",
+                Theme = "vs-dark",
+                Value = currentPseudoCodeContent,
+                AutomaticLayout = true,
+                ScrollBeyondLastLine = false,
+                LineNumbers = "on",
+                GlyphMargin = false,
+                ReadOnly = false,
+                Minimap = new EditorMinimapOptions { Enabled = false }
+            };
+    }
+
+    private async Task CodeEditorOnDidInit()
+    {
         if (codeEditor != null)
         {
-            //Console.WriteLine($"AlgorithmEditorPage: EditorOnDidInit for editorKey: {editorKey}. Monaco JS part is ready.");
-            // SetValue здесь больше не нужен, так как значение установлено через ConstructionOptions.
-            // await codeEditor.SetValue(currentCodeContent); // <--- УБРАТЬ или ЗАКОММЕНТИРОВАТЬ
-
-            // Принудительное обновление layout
-            await JSRuntime.InvokeVoidAsync("eval", "setTimeout(() => { try { const editorContainer = document.getElementById('algoMonacoEditor'); if(editorContainer) { const editorInstance = window.monaco?.editor?.getEditors().find(e => e.getDomNode().parentElement === editorContainer.firstChild); if(editorInstance) editorInstance.layout(); else console.warn('Monaco instance for algoMonacoEditor not found in OnDidInit by parent'); } else console.warn('Container algoMonacoEditor not found'); } catch(e) { console.error('Error in OnDidInit layout:', e); } }, 250);"); // Увеличил таймаут
-            //Console.WriteLine("AlgorithmEditorPage: EditorOnDidInit - layout() called.");
+            await JSRuntime.InvokeVoidAsync("eval", "setTimeout(() => { try { const editorContainer = document.getElementById('codeMonacoEditor'); if(editorContainer) { const editorInstance = window.monaco?.editor?.getEditors().find(e => e.getDomNode().parentElement === editorContainer.firstChild); if(editorInstance) editorInstance.layout(); else console.warn('Monaco instance for codeMonacoEditor not found in OnDidInit by parent'); } else console.warn('Container codeMonacoEditor not found'); } catch(e) { console.error('Error in CodeEditorOnDidInit layout:', e); } }, 250);");
         }
-        else
+    }
+
+    private async Task PseudocodeEditorOnDidInit()
+    {
+        if (pseudocodeEditor != null)
         {
-            //Console.WriteLine($"AlgorithmEditorPage: EditorOnDidInit for editorKey: {editorKey}, but codeEditor IS NULL!");
+            await JSRuntime.InvokeVoidAsync("eval", "setTimeout(() => { try { const editorContainer = document.getElementById('pseudocodeMonacoEditor'); if(editorContainer) { const editorInstance = window.monaco?.editor?.getEditors().find(e => e.getDomNode().parentElement === editorContainer.firstChild); if(editorInstance) editorInstance.layout(); else console.warn('Monaco instance for pseudocodeMonacoEditor not found in OnDidInit by parent'); } else console.warn('Container pseudocodeMonacoEditor not found'); } catch(e) { console.error('Error in PseudocodeEditorOnDidInit layout:', e); } }, 250);");
         }
     }
 
@@ -441,21 +593,18 @@
         isCodeCompiledSuccessfully = false;
         StateHasChanged();
 
-
         var result = await AlgorithmService.ExecuteTemporaryCodeAsync(currentCodeContent);
 
         if (result != null)
         {
-            // Флаг isCodeCompiledSuccessfully теперь зависит от IsSuccessful из результата выполнения
             isCodeCompiledSuccessfully = result.IsSuccessful;
             if (result.IsSuccessful)
             {
-                compilationStatusMessage = "Код успешно выполнен (и скомпилирован)!"; // Обновляем сообщение
+                compilationStatusMessage = "Код успешно выполнен (и скомпилирован)!";
                 if (!string.IsNullOrWhiteSpace(result.Output))
                 {
                     compilationStatusMessage += $"\nВывод:{result.Output}";
                 }
-                // Можно добавить result.Warnings, если он будет в ClientCodeExecutionResponseDto
             }
             else
             {
@@ -477,8 +626,8 @@
 
     private async Task ConfirmSaveAlgorithm()
     {
-
         currentCodeContent = await GetCodeFromEditor();
+        currentPseudoCodeContent = await GetPseudoCodeFromEditor();
 
         isMessage = false;
 
@@ -496,6 +645,31 @@
             showSaveConfirmation = true;
             return;
         }
+        if (string.IsNullOrWhiteSpace(currentPseudoCodeContent))
+        {
+            saveConfirmationMessage = "Псевдокод не может быть пустым.";
+            isMessage = true;
+            showSaveConfirmation = true;
+            return;
+        }
+        
+        var pseudoCodeLines = currentPseudoCodeContent.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (pseudoCodeLines.Length == 0)
+        {
+            saveConfirmationMessage = "Псевдокод должен содержать хотя бы одну строку.";
+            isMessage = true;
+            showSaveConfirmation = true;
+            return;
+        }
+        
+        if (PseudoCodeMappingSteps.Count != pseudoCodeLines.Length)
+        {
+            saveConfirmationMessage = $"Количество строк псевдокода ({pseudoCodeLines.Length}) не совпадает с количеством шагов маппинга ({PseudoCodeMappingSteps.Count}). Проверьте маппинг.";
+            isMessage = true;
+            showSaveConfirmation = true;
+            return;
+        }
+        
         if (!isCodeCompiledSuccessfully)
         {
             saveConfirmationMessage = "Код не был успешно собран (скомпилирован и выполнен без ошибок) или не был собран вовсе. Пожалуйста, проверьте код и его выполнение перед сохранением.";
@@ -503,13 +677,19 @@
             showSaveConfirmation = true;
             return;
         }
-        if (TrackingSteps.Any(s => string.IsNullOrWhiteSpace(s.Description) || s.LineNumberInCode <= 0 || !s.GetVariableList().Any()))
+        
+        // Валидация маппинга
+        var invalidMappingSteps = PseudoCodeMappingSteps
+            .Where(s => string.IsNullOrWhiteSpace(s.Description) || s.LineNumberInCode <= 0 || !s.GetVariableList().Any())
+            .ToList();
+        if (invalidMappingSteps.Any())
         {
-            saveConfirmationMessage = "Ошибка: Для каждого шага отслеживания (Описание, Строка, Переменные) должны быть заполнены.";
+            saveConfirmationMessage = "Ошибка: Для каждого шага маппинга (Описание, Строка кода, Переменные) должны быть заполнены.";
             isMessage = true;
             showSaveConfirmation = true;
             return;
         }
+        
         var validDefaultInputSetups = DefaultInputSetups
             .Where(s => !string.IsNullOrWhiteSpace(s.VariableName) && s.LineNumberInCode > 0)
             .ToList();
@@ -540,18 +720,25 @@
             string resultMessage;
             ClientCreateAlgorithmResponseDto? createdResponse = null;
 
-
             if (AlgorithmId.HasValue)
             {
                 success = await AlgorithmService.UpdateAlgorithmAsync(
-                    AlgorithmId.Value, algorithmName, currentCodeContent,
-                    DefaultInputSetups, TrackingSteps, selectedImageFile);
+                    AlgorithmId.Value, 
+                    algorithmName, 
+                    currentCodeContent,
+                    currentPseudoCodeContent,
+                    DefaultInputSetups, 
+                    PseudoCodeMappingSteps);
                 resultMessage = success ? "Алгоритм успешно обновлен!" : "Ошибка при обновлении алгоритма.";
             }
             else
             {
                 createdResponse = await AlgorithmService.CreateAlgorithmAsync(
-                    algorithmName, currentCodeContent, DefaultInputSetups, TrackingSteps, selectedImageFile);
+                    algorithmName, 
+                    currentCodeContent,
+                    currentPseudoCodeContent,
+                    DefaultInputSetups, 
+                    PseudoCodeMappingSteps);
                 success = createdResponse != null && createdResponse.AlgoId > 0;
                 resultMessage = success ? $"Алгоритм '{algorithmName}' успешно создан!" : "Ошибка при создании алгоритма.";
             }
@@ -559,11 +746,10 @@
             isLoadingData = false;
             isMessage = true;
             saveConfirmationMessage = resultMessage;
-            showSaveConfirmation = true; // Показываем результат
+            showSaveConfirmation = true;
 
             if (success)
             {
-                selectedImageFile = null;
                 if (!AlgorithmId.HasValue && createdResponse != null)
                 {
                     NavigationManager.NavigateTo($"/algorithm-editor/{createdResponse.AlgoId}");

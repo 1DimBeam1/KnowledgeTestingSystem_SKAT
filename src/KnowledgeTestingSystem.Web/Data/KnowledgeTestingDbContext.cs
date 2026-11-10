@@ -47,7 +47,7 @@ public partial class KnowledgeTestingDbContext : DbContext
             entity.ToTable("algorithms");
             entity.Property(e => e.AlgoId).HasColumnName("algo_id");
             entity.Property(e => e.SrcPath).HasColumnName("src_path");
-            entity.Property(e => e.PicPath).HasColumnName("pic_path").HasDefaultValueSql("''::text");
+            entity.Property(e => e.PseudoCode).HasColumnName("pseudo_code").HasDefaultValueSql("''::text");
             entity.Property(e => e.AlgoName).HasColumnName("algo_name").HasDefaultValueSql("''::text");
         });
 
@@ -60,7 +60,9 @@ public partial class KnowledgeTestingDbContext : DbContext
 
             entity.Property(e => e.AlgoStep).HasColumnName("algo_step");
             entity.Property(e => e.AlgoId).HasColumnName("algo_id");
-            entity.Property(e => e.Description).HasColumnName("description");
+            entity.Property(e => e.StepDescription).HasColumnName("step_description");
+            entity.Property(e => e.DisplayStepNumber).HasColumnName("display_step_number");
+            entity.Property(e => e.PseudoCodeLine).HasColumnName("pseudo_code_line");
             entity.Property(e => e.Difficult).HasColumnName("difficult");
 
             entity.HasOne(d => d.Algo).WithMany(p => p.AlgorithmSteps).HasForeignKey(d => d.AlgoId);
@@ -99,16 +101,17 @@ public partial class KnowledgeTestingDbContext : DbContext
         // TrackedVariable
         modelBuilder.Entity<TrackedVariable>(entity =>
         {
-            entity.HasKey(e => new { e.Sequence, e.AlgoId, e.AlgoStep });
+            entity.HasKey(e => e.Id);
             entity.ToTable("trackedvariables");
-            entity.HasIndex(e => new { e.AlgoId, e.AlgoStep }, "IX_trackedvariables_algo_id_algo_step").IsUnique();
+            entity.HasIndex(e => new { e.AlgoId, e.AlgoStep, e.VarName }).IsUnique();
 
-            entity.Property(e => e.Sequence).HasColumnName("sequence");
+            entity.Property(e => e.Id).HasColumnName("id");
             entity.Property(e => e.AlgoId).HasColumnName("algo_id");
             entity.Property(e => e.AlgoStep).HasColumnName("algo_step");
             entity.Property(e => e.LineNumber).HasColumnName("line_number");
             entity.Property(e => e.VarName).HasColumnName("var_name");
             entity.Property(e => e.VarType).HasColumnName("var_type");
+            entity.Property(e => e.Sequence).HasColumnName("sequence").IsRequired(false);
 
             entity.HasOne(d => d.AlgorithmStep).WithMany(p => p.TrackedVariables)
                 .HasPrincipalKey(p => new { p.AlgoId, p.AlgoStep })
@@ -118,11 +121,14 @@ public partial class KnowledgeTestingDbContext : DbContext
         // TestStepResponse
         modelBuilder.Entity<TestStepResponse>(entity =>
         {
-            entity.HasKey(e => new { e.TestId, e.AlgoStep, e.AlgoId });
+            entity.HasKey(e => e.Id);
             entity.ToTable("teststepresponses");
+            entity.HasIndex(e => new { e.TestId, e.AlgoStep }).IsUnique();
+
+            entity.Property(e => e.Id).HasColumnName("id");
             entity.Property(e => e.TestId).HasColumnName("test_id");
-            entity.Property(e => e.AlgoStep).HasColumnName("algo_step");
             entity.Property(e => e.AlgoId).HasColumnName("algo_id");
+            entity.Property(e => e.AlgoStep).HasColumnName("algo_step");
             entity.Property(e => e.CorrectCount).HasColumnName("correct_count");
             entity.Property(e => e.IncorrectCount).HasColumnName("incorrect_count");
         });
@@ -209,6 +215,7 @@ public partial class KnowledgeTestingDbContext : DbContext
             entity.Property(e => e.SessionId).HasColumnName("session_id");
             entity.Property(e => e.Datetime).HasColumnName("datetime");
             entity.Property(e => e.Mark).HasColumnName("mark");
+            entity.Property(e => e.ConcurrencyToken).HasColumnName("concurrency_token").HasDefaultValue(0);
 
             entity.HasOne(d => d.Session).WithMany(p => p.Grades).HasForeignKey(d => d.SessionId);
             entity.HasOne(d => d.User).WithMany(p => p.Grades).HasForeignKey(d => d.UserId);
@@ -218,9 +225,11 @@ public partial class KnowledgeTestingDbContext : DbContext
         modelBuilder.Entity<SolutionsByUser>(entity =>
         {
             entity.ToTable("solutionsbyusers");
-            entity.HasKey(e => new { e.SessionId, e.UserId, e.UserStep, e.UserLineNumber, e.OrderNumber, e.TestId });
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.SessionId, e.UserId, e.UserStep, e.UserLineNumber, e.OrderNumber, e.TestId }).IsUnique();
             entity.HasIndex(e => e.UserId, "IX_SolutionsByUsers_UserId");
 
+            entity.Property(e => e.Id).HasColumnName("id");
             entity.Property(e => e.SessionId).HasColumnName("session_id");
             entity.Property(e => e.UserId).HasColumnName("user_id");
             entity.Property(e => e.UserStep).HasColumnName("user_step");
@@ -237,8 +246,10 @@ public partial class KnowledgeTestingDbContext : DbContext
         modelBuilder.Entity<SolutionsByProgram>(entity =>
         {
             entity.ToTable("solutionsbyprograms");
-            entity.HasKey(e => new { e.SessionId, e.TestId, e.ProgramStep, e.ProgramLineNumber, e.OrderNumber });
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.SessionId, e.TestId, e.ProgramStep, e.ProgramLineNumber, e.OrderNumber }).IsUnique();
 
+            entity.Property(e => e.Id).HasColumnName("id");
             entity.Property(e => e.SessionId).HasColumnName("session_id");
             entity.Property(e => e.TestId).HasColumnName("test_id");
             entity.Property(e => e.ProgramStep).HasColumnName("program_step");
@@ -253,23 +264,26 @@ public partial class KnowledgeTestingDbContext : DbContext
         modelBuilder.Entity<VariablesSolutionsByUser>(entity =>
         {
             entity.ToTable("variables_solutions_by_users");
-            entity.HasKey(e => new { e.UserStep, e.UserLineNumber, e.OrderNumber, e.TestId, e.VarName });
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.UserStep, e.UserLineNumber, e.OrderNumber, e.TestId, e.VarName }).IsUnique();
 
+            entity.Property(e => e.Id).HasColumnName("id");
             entity.Property(e => e.UserStep).HasColumnName("user_step");
             entity.Property(e => e.UserLineNumber).HasColumnName("user_line_number");
             entity.Property(e => e.OrderNumber).HasColumnName("order_number");
             entity.Property(e => e.TestId).HasColumnName("test_id");
             entity.Property(e => e.VarName).HasColumnName("var_name");
             entity.Property(e => e.VarValue).HasColumnName("var_value");
-            entity.Property(e => e.UserId).HasColumnName("user_id");
         });
 
         // VariablesSolutionsByProgram
         modelBuilder.Entity<VariablesSolutionsByProgram>(entity =>
         {
             entity.ToTable("variables_solutions_by_programs");
-            entity.HasKey(e => new { e.ProgramStep, e.ProgramLineNumber, e.OrderNumber, e.TestId, e.VarName });
+            entity.HasKey(e => e.Id);
+            entity.HasIndex(e => new { e.ProgramStep, e.ProgramLineNumber, e.OrderNumber, e.TestId, e.VarName }).IsUnique();
 
+            entity.Property(e => e.Id).HasColumnName("id");
             entity.Property(e => e.ProgramStep).HasColumnName("program_step");
             entity.Property(e => e.ProgramLineNumber).HasColumnName("program_line_number");
             entity.Property(e => e.OrderNumber).HasColumnName("order_number");

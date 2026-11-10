@@ -4,6 +4,9 @@ using System.Text.Json.Serialization;
 
 namespace KnowledgeTestingSystem.Web.Services;
 
+/// <summary>
+/// DTO для запроса на обновление оценки (используется Blazor-компонентами).
+/// </summary>
 public class EvaluationUpdateRequestDto
 {
     [JsonPropertyName("userId")]
@@ -16,7 +19,7 @@ public class EvaluationUpdateRequestDto
     public int Type { get; set; }
 
     [JsonPropertyName("tests")]
-    public List<TestAttemptDto> Tests { get; set; } = new List<TestAttemptDto>();
+    public List<TestAttemptDto> Tests { get; set; } = new();
 }
 
 public class TestAttemptDto
@@ -25,9 +28,13 @@ public class TestAttemptDto
     public int TestId { get; set; }
 
     [JsonPropertyName("variables")]
-    public List<VariableSubmissionDto> Variables { get; set; } = new List<VariableSubmissionDto>();
+    public List<VariableSubmissionDto> Variables { get; set; } = new();
 }
 
+/// <summary>
+/// Сервис-адаптер между Blazor-компонентами и ядром оценки (IEvaluationEngine).
+/// Преобразует DTO из Blazor-форматов в DTO, ожидаемые EvaluationEngine.
+/// </summary>
 public class EvaluationApiService
 {
     private readonly IEvaluationEngine _engine;
@@ -39,8 +46,29 @@ public class EvaluationApiService
         _logger = logger;
     }
 
+    /// <summary>
+    /// Отправляет данные оценки на обработку через EvaluationEngine.
+    /// </summary>
     public async Task<EvaluationResponseDto?> UpdateEvaluationAsync(EvaluationUpdateRequestDto requestData)
     {
+        if (requestData == null)
+        {
+            _logger.LogWarning("UpdateEvaluationAsync called with null request");
+            return new EvaluationResponseDto
+            {
+                Errors = new() { new() { Message = "Request is null." } }
+            };
+        }
+
+        if (requestData.Tests == null || !requestData.Tests.Any())
+        {
+            _logger.LogWarning("UpdateEvaluationAsync called with empty tests for userId={UserId}", requestData.UserId);
+            return new EvaluationResponseDto
+            {
+                Errors = new() { new() { Message = "No tests provided." } }
+            };
+        }
+
         try
         {
             _logger.LogInformation("Отправка запроса на оценку для userId={UserId}, sessionId={SessionId}",
@@ -77,10 +105,7 @@ public class EvaluationApiService
                 requestData.UserId, requestData.SessionId);
             return new EvaluationResponseDto
             {
-                Errors = new List<ErrorDto>
-                {
-                    new() { Message = $"Произошла непредвиденная ошибка: {ex.Message}" }
-                }
+                Errors = new() { new() { Message = $"Произошла непредвиденная ошибка: {ex.Message}" } }
             };
         }
     }

@@ -2,6 +2,7 @@ namespace KnowledgeTestingSystem.Web.Data.Models;
 
 public partial class VariablesSolutionsByProgram
 {
+    public int Id { get; set; }  // PK, IDENTITY
     public int ProgramStep { get; set; }
     public int ProgramLineNumber { get; set; }
     public int OrderNumber { get; set; }

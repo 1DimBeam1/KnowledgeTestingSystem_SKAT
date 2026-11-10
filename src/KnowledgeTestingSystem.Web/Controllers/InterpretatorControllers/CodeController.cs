@@ -74,12 +74,7 @@ namespace InterpretatorService.Controllers
                     return BadRequest(error);
                 }
 
-                if (request.ImageFile != null && !request.ImageFile.FileName.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) && !request.ImageFile.FileName.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
-                {
-                    string error = "Файл изображения должен иметь расширение .jpeg или .jpg.";
-                    await System.IO.File.AppendAllTextAsync(_debugLogPath, $"[{DateTime.Now}][Upload] Error: {error}\n");
-                    return BadRequest(error);
-                }
+
 
                 // Проверка уникальности имени алгоритма
                 if (await _dbContext.Algorithms.AnyAsync(a => a.AlgoName == request.AlgoName))
@@ -92,13 +87,12 @@ namespace InterpretatorService.Controllers
                 // Формируем пути для файлов
                 int algoId = 0; // Временное значение, будет обновлено после сохранения
                 string codeFilePath = Path.Combine(StorageDirectory, $"{algoId}.cs");
-                string imageFilePath = request.ImageFile != null ? Path.Combine(StorageDirectory, $"{algoId}{Path.GetExtension(request.ImageFile.FileName).ToLower()}") : null;
 
                 // Создаём запись в БД
                 var algorithm = new Algorithm
                 {
                     SrcPath = StorageDirectory,
-                    PicPath = imageFilePath ?? "", // Задаём пустую строку, если изображение не предоставлено
+                    PseudoCode = "", // Будет заполнено позже через API
                     AlgoName = request.AlgoName
                 };
 
@@ -110,11 +104,6 @@ namespace InterpretatorService.Controllers
 
                 // Обновляем пути с учётом algo_id
                 codeFilePath = Path.Combine(StorageDirectory, $"{algoId}.cs");
-                if (imageFilePath != null)
-                {
-                    imageFilePath = Path.Combine(StorageDirectory, $"{algoId}{Path.GetExtension(request.ImageFile.FileName).ToLower()}");
-                    algorithm.PicPath = imageFilePath;
-                }
 
                 // Сохраняем файл кода
                 using (var codeStream = new FileStream(codeFilePath, FileMode.Create, FileAccess.Write))
@@ -122,17 +111,7 @@ namespace InterpretatorService.Controllers
                     await request.CodeFile.CopyToAsync(codeStream);
                 }
 
-                // Сохраняем изображение, если предоставлено
-                if (request.ImageFile != null)
-                {
-                    using (var imageStream = new FileStream(imageFilePath, FileMode.Create, FileAccess.Write))
-                    {
-                        await request.ImageFile.CopyToAsync(imageStream);
-                    }
-                    await _dbContext.SaveChangesAsync(); // Сохраняем обновлённый PicPath
-                }
-
-                await System.IO.File.AppendAllTextAsync(_debugLogPath, $"[{DateTime.Now}][Upload] Successfully uploaded algorithm: algo_id={algoId}, name={request.AlgoName}, code_path={codeFilePath}, image_path={imageFilePath ?? "none"}\n");
+                await System.IO.File.AppendAllTextAsync(_debugLogPath, $"[{DateTime.Now}][Upload] Successfully uploaded algorithm: algo_id={algoId}, name={request.AlgoName}, code_path={codeFilePath}\n");
 
                 // Возвращаем ответ с algo_id
                 return Ok(new { algo_id = algoId });
@@ -183,68 +162,7 @@ namespace InterpretatorService.Controllers
             }
         }
 
-        [HttpPut("picture")]
-        [Consumes("multipart/form-data")]
-        public async Task<IActionResult> UpdateAlgorithmPicture([FromForm] UpdatePictureRequestDto request)
-        {
-            try
-            {
-                // Проверяем входные данные
-                if (request.ImageFile == null || request.ImageFile.Length == 0)
-                {
-                    string error = "Файл изображения не предоставлен или пуст.";
-                    await System.IO.File.AppendAllTextAsync(_debugLogPath, $"[{DateTime.Now}][UpdateAlgorithmPicture] Error: {error}\n");
-                    return BadRequest(error);
-                }
 
-                if (!request.ImageFile.FileName.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) && !request.ImageFile.FileName.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase))
-                {
-                    string error = "Файл изображения должен иметь расширение .jpeg или .jpg.";
-                    await System.IO.File.AppendAllTextAsync(_debugLogPath, $"[{DateTime.Now}][UpdateAlgorithmPicture] Error: {error}\n");
-                    return BadRequest(error);
-                }
-
-                // Проверяем существование алгоритма
-                var algorithm = await _dbContext.Algorithms.FirstOrDefaultAsync(a => a.AlgoId == request.AlgoId);
-                if (algorithm == null)
-                {
-                    string error = $"Алгоритм с ID {request.AlgoId} не найден.";
-                    await System.IO.File.AppendAllTextAsync(_debugLogPath, $"[{DateTime.Now}][UpdateAlgorithmPicture] Error: {error}\n");
-                    return NotFound(error);
-                }
-
-                // Проверяем существование файла алгоритма
-                string codeFilePath = Path.Combine(StorageDirectory, $"{request.AlgoId}.cs");
-                if (!System.IO.File.Exists(codeFilePath))
-                {
-                    string error = $"Файл алгоритма {codeFilePath} не найден.";
-                    await System.IO.File.AppendAllTextAsync(_debugLogPath, $"[{DateTime.Now}][UpdateAlgorithmPicture] Error: {error}\n");
-                    return NotFound(error);
-                }
-
-                // Формируем путь для изображения
-                string imageFilePath = Path.Combine(StorageDirectory, $"{request.AlgoId}{Path.GetExtension(request.ImageFile.FileName).ToLower()}");
-
-                // Сохраняем изображение
-                using (var imageStream = new FileStream(imageFilePath, FileMode.Create, FileAccess.Write))
-                {
-                    await request.ImageFile.CopyToAsync(imageStream);
-                }
-
-                // Обновляем pic_path в БД
-                algorithm.PicPath = imageFilePath;
-                await _dbContext.SaveChangesAsync();
-
-                await System.IO.File.AppendAllTextAsync(_debugLogPath, $"[{DateTime.Now}][UpdateAlgorithmPicture] Successfully updated picture: algo_id={request.AlgoId}, image_path={imageFilePath}\n");
-
-                return Ok("Изображение успешно обновлено.");
-            }
-            catch (Exception ex)
-            {
-                await System.IO.File.AppendAllTextAsync(_debugLogPath, $"[{DateTime.Now}][UpdateAlgorithmPicture] Error: {ex.Message}\n");
-                return StatusCode(500, $"Ошибка при обновлении изображения: {ex.Message}");
-            }
-        }
 
         [HttpPut("{algoId}/name")]
         public async Task<IActionResult> UpdateAlgorithmName(int algoId, [FromBody] string newName)
@@ -374,7 +292,7 @@ namespace InterpretatorService.Controllers
                 {
                     AlgoId = request.AlgoId,
                     AlgoStep = request.AlgoStep,
-                    Description = request.Description,
+                    StepDescription = request.Description,
                     Difficult = request.Difficult ?? 0.5f
                 };
 
@@ -459,45 +377,7 @@ namespace InterpretatorService.Controllers
         }
 
 
-        [HttpGet("{algoId}/picture")]
-        public async Task<IActionResult> GetPicByAlgo(int algoId)
-        {
-            try
-            {
-                // Проверяем существование алгоритма в БД
-                var algorithm = await _dbContext.Algorithms.FirstOrDefaultAsync(a => a.AlgoId == algoId);
-                if (algorithm == null)
-                {
-                    string error = $"Алгоритм с ID {algoId} не найден.";
-                    await System.IO.File.AppendAllTextAsync(_debugLogPath, $"[{DateTime.Now}][GetPicByAlgo] Error: {error}\n");
-                    return NotFound(error);
-                }
-                // Формируем наличие к файлу изображения
-                string jpegPath = Path.Combine(StorageDirectory, $"{algoId}.jpeg");
-                string jpgPath = Path.Combine(StorageDirectory, $"{algoId}.jpg");
 
-                // Проверяем существование файла изображения
-                string imagePath = System.IO.File.Exists(jpegPath) ? jpegPath : System.IO.File.Exists(jpgPath) ? jpgPath : null;
-                if (imagePath == null)
-                {
-                    string error = $"Файл изображения для алгоритма с ID {algoId} не найден.";
-                    await System.IO.File.AppendAllTextAsync(_debugLogPath, $"[{DateTime.Now}][GetPicByAlgo] Error: {error}\n");
-                    return NotFound(error);
-                }
-
-                // Читаем файл
-                var fileStream = new FileStream(imagePath, FileMode.Open, FileAccess.Read);
-                await System.IO.File.AppendAllTextAsync(_debugLogPath, $"[{DateTime.Now}][GetPicByAlgo] Successfully retrieved image: algo_id={algoId}, path={imagePath}\n");
-
-                // Возвращаем файл
-                return File(fileStream, "image/jpeg", Path.GetFileName(imagePath));
-            }
-            catch (Exception ex)
-            {
-                await System.IO.File.AppendAllTextAsync(_debugLogPath, $"[{DateTime.Now}][GetPicByAlgo] Error: {ex.Message}\n");
-                return StatusCode(500, $"Ошибка при получении изображения: {ex.Message}");
-            }
-        }
 
         [HttpPost("execute/{codeId}")]
         public async Task<IActionResult> ExecuteCode(int codeId)
@@ -1686,7 +1566,7 @@ namespace InterpretatorService.Controllers
                 .Select(v => new
                 {
                     v.AlgoStep,
-                    v.Description,
+                    v.StepDescription,
                     v.Difficult,
                 })
                 .ToListAsync();
@@ -2090,7 +1970,7 @@ namespace InterpretatorService.Controllers
                     {
                         await request.ImageFile.CopyToAsync(imageStream);
                     }
-                    algorithm.PicPath = imageFilePath;
+                    algorithm.PseudoCode = imageFilePath;
                 }
 
                 // Парсинг типов переменных
@@ -2121,7 +2001,7 @@ namespace InterpretatorService.Controllers
             var algorithm = new Algorithm
             {
                 SrcPath = StorageDirectory,
-                PicPath = "",
+                PseudoCode = "",
                 AlgoName = request.AlgoName
             };
 
@@ -2139,7 +2019,7 @@ namespace InterpretatorService.Controllers
                 {
                     await request.ImageFile.CopyToAsync(imageStream);
                 }
-                algorithm.PicPath = imageFilePath;
+                algorithm.PseudoCode = imageFilePath;
                 await _dbContext.SaveChangesAsync();
             }
 
@@ -2167,15 +2047,21 @@ namespace InterpretatorService.Controllers
                     {
                         AlgoId = algoId,
                         AlgoStep = 0,
-                        Description = step0Description,
+                        StepDescription = step0Description,
                         Difficult = 0.5f
                     };
                     _dbContext.AlgorithmSteps.Add(algoStep);
 
-                    foreach (var inputVar in inputVariables)
+                    // Убираем дубликаты входных переменных
+                    var uniqueInputVarNames = inputVariables
+                        .Select(iv => iv.Variables.FirstOrDefault())
+                        .Where(v => v != null)
+                        .Distinct()
+                        .ToList();
+                    
+                    foreach (var varName in uniqueInputVarNames)
                     {
-                        string varName = inputVar.Variables.FirstOrDefault();
-                        if (varName != null && variableTypes.TryGetValue(varName, out string varType))
+                        if (variableTypes.TryGetValue(varName, out string varType))
                         {
                             var trackVariable = new TrackedVariable
                             {
@@ -2194,12 +2080,14 @@ namespace InterpretatorService.Controllers
                     {
                         AlgoId = algoId,
                         AlgoStep = stepNumber,
-                        Description = stepDetails.Description,
+                        StepDescription = stepDetails.Description,
                         Difficult = 0.5f
                     };
                     _dbContext.AlgorithmSteps.Add(algoStep);
 
-                    foreach (var varName in stepDetails.Variables)
+                    // Убираем дубликаты переменных на одном шаге
+                    var uniqueVarNames = stepDetails.Variables.Distinct().ToList();
+                    foreach (var varName in uniqueVarNames)
                     {
                         if (variableTypes.TryGetValue(varName, out string varType))
                         {
@@ -2274,7 +2162,7 @@ namespace InterpretatorService.Controllers
                 // Шаг 0: входные переменные
                 var step0DbVars = allTrackVarsFromDb.Where(tv => tv.AlgoStep == 0).ToList();
                 var step0DbInfo = allStepsFromDb.FirstOrDefault(s => s.AlgoStep == 0);
-                var step0VarDescriptions = ParseDescriptionsFromStepString(step0DbInfo?.Description);
+                var step0VarDescriptions = ParseDescriptionsFromStepString(step0DbInfo?.StepDescription);
 
                 foreach (var dbVar in step0DbVars)
                 {
@@ -2295,7 +2183,7 @@ namespace InterpretatorService.Controllers
                     responseSteps.Add(new AlgorithmStepDetailDto
                     {
                         StepNumber = dbStep.AlgoStep,
-                        Description = dbStep.Description ?? "",
+                        Description = dbStep.StepDescription ?? "",
                         LineNumber = allTrackVarsFromDb.FirstOrDefault(tv => tv.AlgoStep == dbStep.AlgoStep)?.LineNumber ?? 0,
                         Variables = allTrackVarsFromDb.Where(tv => tv.AlgoStep == dbStep.AlgoStep).Select(tv => tv.VarName).ToList()
                     });
@@ -2305,7 +2193,7 @@ namespace InterpretatorService.Controllers
                 {
                     AlgoId = algorithm.AlgoId,
                     AlgoName = algorithm.AlgoName ?? "",
-                    PicPath = algorithm.PicPath,
+                    PseudoCode = algorithm.PseudoCode,
                     CodeContent = codeContent,
                     AllConfiguredSteps = responseSteps.OrderBy(s => s.StepNumber).ThenBy(s => s.LineNumber).ThenBy(s => s.Variables.FirstOrDefault()).ToList()
                 };

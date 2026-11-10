@@ -10,6 +10,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using InterpretatorService.Interfaces;
 using KnowledgeTestingSystem.Web.Data;
+using KnowledgeTestingSystem.Web.ViewModels;
 
 namespace KnowledgeTestingSystem.Web.Services
 {
@@ -64,8 +65,8 @@ namespace KnowledgeTestingSystem.Web.Services
         [JsonPropertyName("algoPath")] // Имя поля в JSON от API
         public string? AlgoPath { get; set; }
 
-        [JsonPropertyName("picPath")]  // Имя поля в JSON от API
-        public string? PicPath { get; set; }
+        [JsonPropertyName("pseudoCode")]  // Имя поля в JSON от API
+        public string? PseudoCode { get; set; }
 
         [JsonPropertyName("algorithmName")] // Имя поля в JSON от API
         public string? AlgorithmName { get; set; }
@@ -145,8 +146,8 @@ namespace KnowledgeTestingSystem.Web.Services
         public int AlgoId { get; set; }
         [JsonPropertyName("algorithmName")]
         public string? AlgorithmName { get; set; }
-        [JsonPropertyName("picPath")]
-        public string? PicPath { get; set; }
+        [JsonPropertyName("pseudoCode")]
+        public string? PseudoCode { get; set; }
         [JsonPropertyName("codeContent")]
         public string? CodeContent { get; set; }
         [JsonPropertyName("allConfiguredSteps")]
@@ -310,34 +311,75 @@ namespace KnowledgeTestingSystem.Web.Services
             }
         }
 
-        public async Task<byte[]?> GetAlgorithmPictureAsync(int algoId)
+        public async Task<AlgorithmPseudoCodeDto?> GetAlgorithmPseudoCodeAsync(int algoId)
         {
             try
             {
-                var algorithm = await _context.Algorithms.FindAsync(algoId);
-                if (algorithm == null || string.IsNullOrEmpty(algorithm.PicPath))
+                var algo = await _context.Algorithms.FindAsync(algoId);
+                if (algo == null) return null;
+
+                // Загружаем шаги
+                var steps = await _context.AlgorithmSteps
+                    .Where(s => s.AlgoId == algoId)
+                    .OrderBy(s => s.AlgoStep)
+                    .ToListAsync();
+
+                // Загружаем все переменные одним запросом
+                var allVariables = await _context.TrackedVariables
+                    .Where(tv => tv.AlgoId == algoId)
+                    .ToListAsync();
+
+                // Формируем DTO вручную
+                var resultSteps = new List<PseudoCodeStepDto>();
+                foreach (var step in steps)
                 {
-                    _logger.LogWarning($"No picture found for algoId {algoId}");
-                    return null;
+                    var stepVars = allVariables
+                        .Where(tv => tv.AlgoStep == step.AlgoStep)
+                        .ToList();
+
+                    resultSteps.Add(new PseudoCodeStepDto
+                    {
+                        StepNumber = step.AlgoStep,
+                        PseudoCodeLine = step.PseudoCodeLine,
+                        Description = step.StepDescription,
+                        DisplayStepNumber = step.DisplayStepNumber,
+                        Variables = stepVars.Select(tv => tv.VarName).ToList(),
+                        VarTypes = stepVars.ToDictionary(tv => tv.VarName, tv => tv.VarType)
+                    });
                 }
 
-                var picturePath = algorithm.PicPath;
-                if (!System.IO.File.Exists(picturePath))
+                return new AlgorithmPseudoCodeDto
                 {
-                    _logger.LogWarning($"Picture file not found for algoId {algoId}: {picturePath}");
-                    return null;
-                }
-
-                var pictureBytes = await System.IO.File.ReadAllBytesAsync(picturePath);
-                _logger.LogInformation($"Fetched picture for algoId {algoId}, size: {pictureBytes.Length} bytes");
-                return pictureBytes;
+                    AlgoId = algoId,
+                    PseudoCode = algo.PseudoCode,
+                    Steps = resultSteps
+                };
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Error getting picture for algoId {AlgoId}", algoId);
+                _logger.LogError(ex, "Error getting pseudo code for algoId {AlgoId}", algoId);
                 return null;
             }
         }
+
+        public class AlgorithmPseudoCodeDto
+        {
+            public int AlgoId { get; set; }
+            public string PseudoCode { get; set; } = string.Empty;
+            public List<PseudoCodeStepDto> Steps { get; set; } = new();
+        }
+
+        public class PseudoCodeStepDto
+        {
+            public int StepNumber { get; set; }
+            public int PseudoCodeLine { get; set; }
+            public string Description { get; set; } = string.Empty;
+            public string DisplayStepNumber { get; set; } = string.Empty;
+            public List<string> Variables { get; set; } = new();
+            public Dictionary<string, string> VarTypes { get; set; } = new();
+        }
+
+
 
         public async Task<ClientAlgorithmEditorBundleDto?> GetAlgorithmEditorBundleAsync(int algoId)
         {
@@ -377,7 +419,7 @@ namespace KnowledgeTestingSystem.Web.Services
                     allConfiguredSteps.Add(new ClientAlgorithmStepDetailDto
                     {
                         StepNumber = step.AlgoStep,
-                        Description = step.Description,
+                        Description = step.StepDescription,
                         LineNumber = trackedVars.Any() ? trackedVars.First().LineNumber : 0,
                         Variables = trackedVars.Select(tv => tv.VarName).ToList(),
                         VarType = trackedVars.Any() ? trackedVars.First().VarType : null,
@@ -389,7 +431,7 @@ namespace KnowledgeTestingSystem.Web.Services
                 {
                     AlgoId = algorithm.AlgoId,
                     AlgorithmName = algorithm.AlgoName,
-                    PicPath = algorithm.PicPath,
+                    PseudoCode = algorithm.PseudoCode,
                     CodeContent = codeContent,
                     AllConfiguredSteps = allConfiguredSteps
                 };
@@ -408,9 +450,9 @@ namespace KnowledgeTestingSystem.Web.Services
         public async Task<ClientCreateAlgorithmResponseDto?> CreateAlgorithmAsync(
             string name,
             string codeContent,
+            string pseudoCode,
             List<InputValueSetupViewModel> clientInputSetups,
-            List<TrackingStepViewModel> clientTrackingSteps,
-            IBrowserFile? imageFile)
+            List<PseudoCodeMappingViewModel> clientMappingSteps)
         {
             try
             {
@@ -419,7 +461,7 @@ namespace KnowledgeTestingSystem.Web.Services
                 {
                     AlgoName = name,
                     SrcPath = Path.Combine(StorageDirectory, $"{Guid.NewGuid()}.cs"),
-                    PicPath = string.Empty
+                    PseudoCode = pseudoCode
                 };
 
                 _context.Algorithms.Add(algorithm);
@@ -432,30 +474,17 @@ namespace KnowledgeTestingSystem.Web.Services
                 await System.IO.File.WriteAllTextAsync(codeFilePath, codeContent);
                 algorithm.SrcPath = codeFilePath;
 
-                // Сохраняем картинку, если передана
-                if (imageFile != null)
-                {
-                    var imageFileName = $"{algoId}_{Guid.NewGuid()}{System.IO.Path.GetExtension(imageFile.Name)}";
-                    var imageFilePath = Path.Combine(StorageDirectory, "images", imageFileName);
-                    System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(imageFilePath)!);
-                    using var imageStream = imageFile.OpenReadStream(maxAllowedSize: 5 * 1024 * 1024);
-                    using var fileStream = new System.IO.FileStream(imageFilePath, System.IO.FileMode.Create);
-                    await imageStream.CopyToAsync(fileStream);
-                    algorithm.PicPath = imageFilePath;
-                }
-
-                // Сохраняем шаги и переменные
-                int stepNumber = 0;
-                
-                // Входные переменные (StepNumber = 0 — это входные данные)
+                // Сохраняем шаги и переменные на основе маппинга
+                // Входные переменные используют AlgoStep = 0
                 foreach (var setup in clientInputSetups.Where(s => !string.IsNullOrWhiteSpace(s.VariableName)))
                 {
-                    stepNumber++;
                     var algoStep = new Data.Models.AlgorithmStep
                     {
                         AlgoId = algoId,
-                        AlgoStep = stepNumber,
-                        Description = setup.Description ?? "",
+                        AlgoStep = 0, // Входные данные — шаг 0
+                        StepDescription = setup.Description?.Replace("'", "''") ?? "",
+                        DisplayStepNumber = "",
+                        PseudoCodeLine = 0,
                         Difficult = 0.5f
                     };
                     _context.AlgorithmSteps.Add(algoStep);
@@ -463,24 +492,25 @@ namespace KnowledgeTestingSystem.Web.Services
                     var trackedVar = new Data.Models.TrackedVariable
                     {
                         AlgoId = algoId,
-                        AlgoStep = stepNumber,
-                        Sequence = stepNumber,
+                        AlgoStep = 0,
+                        Sequence = setup.LineNumberInCode,
                         LineNumber = setup.LineNumberInCode,
                         VarName = setup.VariableName!,
-                        VarType = string.Empty // Тип определяется при выполнении
+                        VarType = string.Empty
                     };
                     _context.TrackedVariables.Add(trackedVar);
                 }
 
-                // Шаги отслеживания
-                foreach (var step in clientTrackingSteps)
+                // Шаги из маппинга псевдокода
+                foreach (var step in clientMappingSteps)
                 {
-                    stepNumber++;
                     var algoStep = new Data.Models.AlgorithmStep
                     {
                         AlgoId = algoId,
                         AlgoStep = step.StepNumber,
-                        Description = step.Description,
+                        StepDescription = step.Description,
+                        DisplayStepNumber = $"Шаг {step.StepNumber}",
+                        PseudoCodeLine = step.PseudoCodeLine,
                         Difficult = 0.5f
                     };
                     _context.AlgorithmSteps.Add(algoStep);
@@ -503,7 +533,7 @@ namespace KnowledgeTestingSystem.Web.Services
 
                 await _context.SaveChangesAsync();
 
-                _logger.LogInformation($"Created algorithm {algoId} with name '{name}', steps: {stepNumber}");
+                _logger.LogInformation($"Created algorithm {algoId} with name '{name}'");
                 return new ClientCreateAlgorithmResponseDto { AlgoId = algoId };
             }
             catch (Exception ex)
@@ -517,9 +547,9 @@ namespace KnowledgeTestingSystem.Web.Services
             int algoId,
             string name,
             string codeContent,
+            string pseudoCode,
             List<InputValueSetupViewModel> clientInputSetups,
-            List<TrackingStepViewModel> clientTrackingSteps,
-            IBrowserFile? imageFile)
+            List<PseudoCodeMappingViewModel> clientMappingSteps)
         {
             try
             {
@@ -531,67 +561,84 @@ namespace KnowledgeTestingSystem.Web.Services
                     return false;
                 }
 
-                // Обновляем имя алгоритма (через ExecuteAsync для избежания отслеживания)
+                // Обновляем алгоритм
                 await _context.Database.ExecuteSqlInterpolatedAsync(
-                    $"UPDATE algorithms SET algo_name = {name}, src_path = '{Path.Combine(StorageDirectory, $"{algoId}.cs")}' WHERE algo_id = {algoId}");
+                    $"UPDATE algorithms SET algo_name = {name}, src_path = '{Path.Combine(StorageDirectory, $"{algoId}.cs")}', pseudo_code = '{pseudoCode.Replace("'", "''")}' WHERE algo_id = {algoId}");
 
                 // Сохраняем файл кода
                 var codeFilePath = Path.Combine(StorageDirectory, $"{algoId}.cs");
                 await System.IO.File.WriteAllTextAsync(codeFilePath, codeContent);
 
-                // Сохраняем картинку, если передана
-                if (imageFile != null)
-                {
-                    var imageFileName = $"{algoId}_{Guid.NewGuid()}{System.IO.Path.GetExtension(imageFile.Name)}";
-                    var imageFilePath = Path.Combine(StorageDirectory, "images", imageFileName);
-                    System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(imageFilePath)!);
-                    using var imageStream = imageFile.OpenReadStream(maxAllowedSize: 5 * 1024 * 1024);
-                    using var fileStream = new System.IO.FileStream(imageFilePath, System.IO.FileMode.Create);
-                    await imageStream.CopyToAsync(fileStream);
 
-                    // Обновляем путь к картинке
-                    await _context.Database.ExecuteSqlInterpolatedAsync(
-                        $"UPDATE algorithms SET pic_path = '{imageFilePath}' WHERE algo_id = {algoId}");
-                }
 
-                // Удаляем старые шаги и переменные (через SQL для избежания отслеживания)
-                await _context.Database.ExecuteSqlInterpolatedAsync(
-                    $"DELETE FROM trackedvariables WHERE algo_id = {algoId}");
-                await _context.Database.ExecuteSqlInterpolatedAsync(
-                    $"DELETE FROM algorithmsteps WHERE algo_id = {algoId}");
+                // Удаляем старые шаги и переменные
+                await _context.Database.ExecuteSqlRawAsync(
+                    "DELETE FROM trackedvariables WHERE algo_id = @p0", new Npgsql.NpgsqlParameter("@p0", algoId));
+                await _context.Database.ExecuteSqlRawAsync(
+                    "DELETE FROM algorithmsteps WHERE algo_id = @p0", new Npgsql.NpgsqlParameter("@p0", algoId));
 
-                // Сохраняем новые шаги через SQL (полностью избегаем EF Core tracking)
-                int stepNumber = 0;
-                
-                // Входные переменные
+                // Сохраняем новые шаги через SQL
+                // Входные переменные используют AlgoStep = 0
                 foreach (var setup in clientInputSetups.Where(s => !string.IsNullOrWhiteSpace(s.VariableName)))
                 {
-                    stepNumber++;
+                    var desc = setup.Description?.Replace("'", "''") ?? "";
+                    var varName = setup.VariableName?.Replace("'", "''");
                     
                     // Вставка AlgorithmStep через SQL
-                    await _context.Database.ExecuteSqlInterpolatedAsync(
-                        $"INSERT INTO algorithmsteps (algo_id, algo_step, description, difficult) VALUES ({algoId}, {stepNumber}, '{setup.Description?.Replace("'", "''") ?? ""}', 0.5)");
+                    await _context.Database.ExecuteSqlRawAsync(
+                        "INSERT INTO algorithmsteps (algo_id, algo_step, step_description, display_step_number, pseudo_code_line, difficult) VALUES (@algoId, 0, @desc, '', 0, 0.5)",
+                        new Npgsql.NpgsqlParameter("@algoId", algoId),
+                        new Npgsql.NpgsqlParameter("@desc", desc));
                     
                     // Вставка TrackedVariable через SQL
-                    await _context.Database.ExecuteSqlInterpolatedAsync(
-                        $"INSERT INTO trackedvariables (sequence, line_number, var_type, var_name, algo_step, algo_id) VALUES ({stepNumber}, {setup.LineNumberInCode}, '', '{setup.VariableName?.Replace("'", "''")}', {stepNumber}, {algoId})");
+                    await _context.Database.ExecuteSqlRawAsync(
+                        "INSERT INTO trackedvariables (sequence, line_number, var_type, var_name, algo_step, algo_id) VALUES (@seq, @lineNum, '', @varName, 0, @algoId)",
+                        new Npgsql.NpgsqlParameter("@seq", setup.LineNumberInCode),
+                        new Npgsql.NpgsqlParameter("@lineNum", setup.LineNumberInCode),
+                        new Npgsql.NpgsqlParameter("@varName", varName),
+                        new Npgsql.NpgsqlParameter("@algoId", algoId));
                 }
 
-                // Шаги отслеживания
-                foreach (var step in clientTrackingSteps)
-                {
-                    stepNumber++;
-                    
-                    // Вставка AlgorithmStep через SQL
-                    await _context.Database.ExecuteSqlInterpolatedAsync(
-                        $"INSERT INTO algorithmsteps (algo_id, algo_step, description, difficult) VALUES ({algoId}, {step.StepNumber}, '{step.Description?.Replace("'", "''")}', 0.5)");
-                    
-                    var variables = step.GetVariableList();
-                    for (int i = 0; i < variables.Count; i++)
+                // Шаги из маппинга - исключаем шаг 0 (он обрабатывается через clientInputSetups)
+                // Группируем по StepNumber, объединяя переменные из дублирующихся шагов
+                var stepsGrouped = clientMappingSteps
+                    .Where(s => s.StepNumber > 0)
+                    .GroupBy(s => s.StepNumber)
+                    .Select(g => new PseudoCodeMappingViewModel
                     {
+                        StepNumber = g.Key,
+                        Description = g.First().Description,
+                        LineNumberInCode = g.First().LineNumberInCode,
+                        VariablesToTrackRaw = string.Join(",", g.SelectMany(s => s.GetVariableList()).Distinct())
+                    })
+                    .ToList();
+
+                foreach (var step in stepsGrouped)
+                {
+                    var vars = step.GetVariableList();
+
+                    var stepDesc = step.Description?.Replace("'", "''") ?? "";
+
+                    // Вставка AlgorithmStep через SQL
+                    await _context.Database.ExecuteSqlRawAsync(
+                        "INSERT INTO algorithmsteps (algo_id, algo_step, step_description, display_step_number, pseudo_code_line, difficult) VALUES (@algoId, @stepNum, @stepDesc, '', @stepNum, 0.5)",
+                        new Npgsql.NpgsqlParameter("@algoId", algoId),
+                        new Npgsql.NpgsqlParameter("@stepNum", step.StepNumber),
+                        new Npgsql.NpgsqlParameter("@stepDesc", stepDesc));
+
+                    // Убираем дубликаты переменных на одном шаге (уникальный индекс: algo_id + algo_step + var_name)
+                    var uniqueVariables = step.GetVariableList().Distinct().Where(v => !string.IsNullOrWhiteSpace(v)).ToList();
+                    for (int i = 0; i < uniqueVariables.Count; i++)
+                    {
+                        var varName = uniqueVariables[i]?.Replace("'", "''");
                         // Вставка TrackedVariable через SQL
-                        await _context.Database.ExecuteSqlInterpolatedAsync(
-                            $"INSERT INTO trackedvariables (sequence, line_number, var_type, var_name, algo_step, algo_id) VALUES ({i + 1}, {step.LineNumberInCode}, '', '{variables[i]?.Replace("'", "''")}', {step.StepNumber}, {algoId})");
+                        await _context.Database.ExecuteSqlRawAsync(
+                            "INSERT INTO trackedvariables (sequence, line_number, var_type, var_name, algo_step, algo_id) VALUES (@seq, @lineNum, '', @varName, @stepNum, @algoId)",
+                            new Npgsql.NpgsqlParameter("@seq", i + 1),
+                            new Npgsql.NpgsqlParameter("@lineNum", step.LineNumberInCode),
+                            new Npgsql.NpgsqlParameter("@varName", varName),
+                            new Npgsql.NpgsqlParameter("@stepNum", step.StepNumber),
+                            new Npgsql.NpgsqlParameter("@algoId", algoId));
                     }
                 }
 
@@ -633,8 +680,8 @@ namespace KnowledgeTestingSystem.Web.Services
                 if (System.IO.File.Exists(codeFilePath))
                     System.IO.File.Delete(codeFilePath);
 
-                if (!string.IsNullOrEmpty(algorithm.PicPath) && System.IO.File.Exists(algorithm.PicPath))
-                    System.IO.File.Delete(algorithm.PicPath);
+                if (!string.IsNullOrEmpty(algorithm.PseudoCode) && System.IO.File.Exists(algorithm.PseudoCode))
+                    System.IO.File.Delete(algorithm.PseudoCode);
 
                 _logger.LogInformation($"Deleted algorithm {algoId}");
                 return true;
@@ -661,7 +708,7 @@ namespace KnowledgeTestingSystem.Web.Services
                 {
                     AlgoId = algorithm.AlgoId,
                     AlgoPath = algorithm.SrcPath,
-                    PicPath = algorithm.PicPath,
+                    PseudoCode = algorithm.PseudoCode,
                     AlgorithmName = algorithm.AlgoName
                 };
 
@@ -685,7 +732,7 @@ namespace KnowledgeTestingSystem.Web.Services
                     .Select(a => new ClientApiAlgoStepDto
                     {
                         Step = a.AlgoStep,
-                        Description = a.Description,
+                        Description = a.StepDescription,
                         Difficult = a.Difficult
                     })
                     .ToListAsync();
@@ -709,7 +756,7 @@ namespace KnowledgeTestingSystem.Web.Services
                     .OrderBy(tv => tv.Sequence)
                     .Select(tv => new ClientApiTrackVariableDto
                     {
-                        Sequence = tv.Sequence,
+                        Sequence = (int)(tv.Sequence ?? 0),
                         LineNumber = tv.LineNumber,
                         VarName = tv.VarName,
                         VarType = tv.VarType,
@@ -877,7 +924,7 @@ namespace KnowledgeTestingSystem.Web.Services
                     {
                         AlgoId = test.Algo.AlgoId,
                         AlgoPath = test.Algo.SrcPath,
-                        PicPath = test.Algo.PicPath,
+                        PseudoCode = test.Algo.PseudoCode,
                         AlgorithmName = test.Algo.AlgoName
                     },
                     InputTestData = inputData.Select(t => new InputTestDataDto
@@ -891,7 +938,7 @@ namespace KnowledgeTestingSystem.Web.Services
                     AlgoSteps = algoSteps.Select(a => new ClientApiAlgoStepDto
                     {
                         Step = a.AlgoStep,
-                        Description = a.Description,
+                        Description = a.StepDescription,
                         Difficult = a.Difficult
                     }).ToList()
                 };
@@ -1162,49 +1209,53 @@ namespace KnowledgeTestingSystem.Web.Services
                 while (newLines.Count < codeLines.Length)
                     newLines.Add("");
 
-                // Начинаем транзакцию
-                await using var transaction = await _context.Database.BeginTransactionAsync();
-
-                // Сохраняем временный тестовый файл для проверки
-                var tryExecuteFilePath = Path.Combine(StorageDirectory, $"test{algoId}_-1.cs");
-                await System.IO.File.WriteAllTextAsync(tryExecuteFilePath, string.Join("\n", newLines));
-
-                var codeModel = await _interpreterService.ExecuteCodeAsync(tryExecuteFilePath);
-
-                var filesToDelete = new List<string>
+                // Начинаем транзакцию с использованием execution strategy для Npgsql
+                var executionStrategy = _context.Database.CreateExecutionStrategy();
+                int? testId = await executionStrategy.ExecuteAsync<int?>(async () =>
                 {
-                    Path.Combine(StorageDirectory, $"test{algoId}_-1.cs"),
-                    Path.Combine(StorageDirectory, $"test{algoId}_-1output.txt"),
-                    Path.Combine(StorageDirectory, $"test{algoId}_-1errors.txt"),
-                    Path.Combine(StorageDirectory, $"test{algoId}_-1warnings.txt"),
-                };
+                    await using var transaction = await _context.Database.BeginTransactionAsync();
 
-                if (!codeModel.IsSuccessful)
-                {
-                    foreach (var file in filesToDelete)
-                        if (System.IO.File.Exists(file)) System.IO.File.Delete(file);
-                    
-                    _logger.LogWarning($"Test execution failed: {codeModel.ErrorOutput}");
-                    return null;
-                }
-
-                try
-                {
-                    // Создаём запись в таблице tests
-                    var test = new Data.Models.Test
+                    try
                     {
-                        AlgoId = algoId,
-                        Description = "",
-                        TestName = "",
-                        Difficult = 0.5f,
-                        SolvedCount = 0,
-                        UnsolvedCount = 0
-                    };
+                        // Сохраняем временный тестовый файл для проверки
+                        var tryExecuteFilePath = Path.Combine(StorageDirectory, $"test{algoId}_-1.cs");
+                        await System.IO.File.WriteAllTextAsync(tryExecuteFilePath, string.Join("\n", newLines));
 
-                    _context.Tests.Add(test);
-                    await _context.SaveChangesAsync();
+                        var codeModel = await _interpreterService.ExecuteCodeAsync(tryExecuteFilePath);
 
-                    int testId = test.TestId;
+                        var filesToDelete = new List<string>
+                        {
+                            Path.Combine(StorageDirectory, $"test{algoId}_-1.cs"),
+                            Path.Combine(StorageDirectory, $"test{algoId}_-1output.txt"),
+                            Path.Combine(StorageDirectory, $"test{algoId}_-1errors.txt"),
+                            Path.Combine(StorageDirectory, $"test{algoId}_-1warnings.txt"),
+                        };
+
+                        if (!codeModel.IsSuccessful)
+                        {
+                            foreach (var file in filesToDelete)
+                                if (System.IO.File.Exists(file)) System.IO.File.Delete(file);
+                            
+                            _logger.LogWarning($"Test execution failed: {codeModel.ErrorOutput}");
+                            await transaction.RollbackAsync();
+                            return null;
+                        }
+
+                        // Создаём запись в таблице tests
+                        var test = new Data.Models.Test
+                        {
+                            AlgoId = algoId,
+                            Description = "",
+                            TestName = "",
+                            Difficult = 0.5f,
+                            SolvedCount = 0,
+                            UnsolvedCount = 0
+                        };
+
+                        _context.Tests.Add(test);
+                        await _context.SaveChangesAsync();
+
+                        int testId = test.TestId;
 
                     // Создаём записи в таблице testinputdata
                     foreach (var update in updates)
@@ -1223,27 +1274,30 @@ namespace KnowledgeTestingSystem.Web.Services
                         _context.TestInputData.Add(testData);
                     }
 
-                    await _context.SaveChangesAsync();
+                        await _context.SaveChangesAsync();
 
-                    // Сохраняем тестовый файл
-                    var testFilePath = Path.Combine(StorageDirectory, $"test{algoId}_{testId}.cs");
-                    await System.IO.File.WriteAllTextAsync(testFilePath, string.Join("\n", newLines));
+                        // Сохраняем тестовый файл
+                        var testFilePath = Path.Combine(StorageDirectory, $"test{algoId}_{testId}.cs");
+                        await System.IO.File.WriteAllTextAsync(testFilePath, string.Join("\n", newLines));
 
-                    // Фиксируем транзакцию
-                    await transaction.CommitAsync();
+                        // Фиксируем транзакцию
+                        await transaction.CommitAsync();
 
-                    // Удаляем временные файлы
-                    foreach (var file in filesToDelete)
-                        if (System.IO.File.Exists(file)) System.IO.File.Delete(file);
+                        // Удаляем временные файлы
+                        foreach (var file in filesToDelete)
+                            if (System.IO.File.Exists(file)) System.IO.File.Delete(file);
 
-                    _logger.LogInformation($"Created test {testId} for algoId {algoId}");
-                    return testId;
-                }
-                catch
-                {
-                    await transaction.RollbackAsync();
-                    throw;
-                }
+                        _logger.LogInformation($"Created test {testId} for algoId {algoId}");
+                        return (int?)testId;
+                    }
+                    catch
+                    {
+                        await transaction.RollbackAsync();
+                        throw;
+                    }
+                });
+                
+                return testId;
             }
             catch (Exception ex)
             {
@@ -1338,12 +1392,12 @@ namespace KnowledgeTestingSystem.Web.Services
             try
             {
                 var algorithm = await _context.Algorithms.FindAsync(algoId);
-                if (algorithm == null || string.IsNullOrEmpty(algorithm.PicPath))
+                if (algorithm == null || string.IsNullOrEmpty(algorithm.PseudoCode))
                 {
                     return null;
                 }
 
-                var picturePath = algorithm.PicPath;
+                var picturePath = algorithm.PseudoCode;
                 if (!System.IO.File.Exists(picturePath))
                 {
                     _logger.LogWarning($"Picture file not found for algoId {algoId}: {picturePath}");

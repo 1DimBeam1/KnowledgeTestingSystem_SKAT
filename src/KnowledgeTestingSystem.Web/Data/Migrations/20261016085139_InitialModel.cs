@@ -7,7 +7,7 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace KnowledgeTestingSystem.Web.Data.Migrations
 {
     /// <inheritdoc />
-    public partial class InitialCreate : Migration
+    public partial class InitialModel : Migration
     {
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
@@ -19,7 +19,7 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                     algo_id = table.Column<int>(type: "integer", nullable: false)
                         .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                     src_path = table.Column<string>(type: "text", nullable: false),
-                    pic_path = table.Column<string>(type: "text", nullable: false, defaultValueSql: "''::text"),
+                    pseudo_code = table.Column<string>(type: "text", nullable: false, defaultValueSql: "''::text"),
                     algo_name = table.Column<string>(type: "text", nullable: false, defaultValueSql: "''::text")
                 },
                 constraints: table =>
@@ -76,6 +76,8 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                 name: "teststepresponses",
                 columns: table => new
                 {
+                    id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                     test_id = table.Column<int>(type: "integer", nullable: false),
                     algo_id = table.Column<int>(type: "integer", nullable: false),
                     algo_step = table.Column<int>(type: "integer", nullable: false),
@@ -84,7 +86,7 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_teststepresponses", x => new { x.test_id, x.algo_step, x.algo_id });
+                    table.PrimaryKey("PK_teststepresponses", x => x.id);
                 });
 
             migrationBuilder.CreateTable(
@@ -104,6 +106,8 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                 name: "variables_solutions_by_programs",
                 columns: table => new
                 {
+                    id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                     program_step = table.Column<int>(type: "integer", nullable: false),
                     program_line_number = table.Column<int>(type: "integer", nullable: false),
                     order_number = table.Column<int>(type: "integer", nullable: false),
@@ -113,24 +117,25 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_variables_solutions_by_programs", x => new { x.program_step, x.program_line_number, x.order_number, x.test_id, x.var_name });
+                    table.PrimaryKey("PK_variables_solutions_by_programs", x => x.id);
                 });
 
             migrationBuilder.CreateTable(
                 name: "variables_solutions_by_users",
                 columns: table => new
                 {
+                    id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                     user_step = table.Column<int>(type: "integer", nullable: false),
                     user_line_number = table.Column<int>(type: "integer", nullable: false),
                     order_number = table.Column<int>(type: "integer", nullable: false),
                     test_id = table.Column<int>(type: "integer", nullable: false),
                     var_name = table.Column<string>(type: "text", nullable: false),
-                    var_value = table.Column<string>(type: "text", nullable: false),
-                    user_id = table.Column<int>(type: "integer", nullable: false)
+                    var_value = table.Column<string>(type: "text", nullable: false)
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_variables_solutions_by_users", x => new { x.user_step, x.user_line_number, x.order_number, x.test_id, x.var_name });
+                    table.PrimaryKey("PK_variables_solutions_by_users", x => x.id);
                 });
 
             migrationBuilder.CreateTable(
@@ -139,13 +144,14 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                 {
                     algo_id = table.Column<int>(type: "integer", nullable: false),
                     algo_step = table.Column<int>(type: "integer", nullable: false),
-                    description = table.Column<string>(type: "text", nullable: false),
+                    step_description = table.Column<string>(type: "text", nullable: false),
+                    display_step_number = table.Column<string>(type: "text", nullable: false),
+                    pseudo_code_line = table.Column<int>(type: "integer", nullable: false),
                     difficult = table.Column<float>(type: "real", nullable: false)
                 },
                 constraints: table =>
                 {
                     table.PrimaryKey("PK_algorithmsteps", x => new { x.algo_step, x.algo_id });
-                    table.UniqueConstraint("AK_algorithmsteps_algo_id_algo_step", x => new { x.algo_id, x.algo_step });
                     table.ForeignKey(
                         name: "FK_algorithmsteps_algorithms_algo_id",
                         column: x => x.algo_id,
@@ -248,6 +254,8 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                 name: "solutionsbyprograms",
                 columns: table => new
                 {
+                    id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                     session_id = table.Column<int>(type: "integer", nullable: false),
                     test_id = table.Column<int>(type: "integer", nullable: false),
                     program_step = table.Column<int>(type: "integer", nullable: false),
@@ -257,7 +265,7 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_solutionsbyprograms", x => new { x.session_id, x.test_id, x.program_step, x.program_line_number, x.order_number });
+                    table.PrimaryKey("PK_solutionsbyprograms", x => x.id);
                     table.ForeignKey(
                         name: "FK_solutionsbyprograms_sessions_session_id",
                         column: x => x.session_id,
@@ -270,17 +278,18 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                 name: "trackedvariables",
                 columns: table => new
                 {
-                    sequence = table.Column<int>(type: "integer", nullable: false)
+                    id = table.Column<int>(type: "integer", nullable: false)
                         .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
+                    algo_step = table.Column<int>(type: "integer", nullable: false),
+                    algo_id = table.Column<int>(type: "integer", nullable: false),
                     line_number = table.Column<int>(type: "integer", nullable: false),
                     var_type = table.Column<string>(type: "text", nullable: false),
                     var_name = table.Column<string>(type: "text", nullable: false),
-                    algo_step = table.Column<int>(type: "integer", nullable: false),
-                    algo_id = table.Column<int>(type: "integer", nullable: false)
+                    sequence = table.Column<int>(type: "integer", nullable: true)
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_trackedvariables", x => x.sequence);
+                    table.PrimaryKey("PK_trackedvariables", x => x.id);
                     table.ForeignKey(
                         name: "FK_trackedvariables_algorithmsteps_algo_id_algo_step",
                         columns: x => new { x.algo_id, x.algo_step },
@@ -319,6 +328,8 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                 name: "solutionsbyusers",
                 columns: table => new
                 {
+                    id = table.Column<int>(type: "integer", nullable: false)
+                        .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityByDefaultColumn),
                     session_id = table.Column<int>(type: "integer", nullable: false),
                     user_id = table.Column<int>(type: "integer", nullable: false),
                     user_step = table.Column<int>(type: "integer", nullable: false),
@@ -329,7 +340,7 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                 },
                 constraints: table =>
                 {
-                    table.PrimaryKey("PK_solutionsbyusers", x => new { x.session_id, x.user_id, x.user_step, x.user_line_number, x.order_number, x.test_id });
+                    table.PrimaryKey("PK_solutionsbyusers", x => x.id);
                     table.ForeignKey(
                         name: "FK_solutionsbyusers_sessions_session_id",
                         column: x => x.session_id,
@@ -345,6 +356,12 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                 });
 
             migrationBuilder.CreateIndex(
+                name: "AK_algorithmsteps_algo_id_algo_step",
+                table: "algorithmsteps",
+                columns: new[] { "algo_id", "algo_step" },
+                unique: true);
+
+            migrationBuilder.CreateIndex(
                 name: "IX_Grades_session_id",
                 table: "grades",
                 column: "session_id");
@@ -353,6 +370,18 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                 name: "IX_GroupSessions_group_id",
                 table: "groupsessions",
                 column: "group_id");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_solutionsbyprograms_session_id_test_id_program_step_program~",
+                table: "solutionsbyprograms",
+                columns: new[] { "session_id", "test_id", "program_step", "program_line_number", "order_number" },
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_solutionsbyusers_session_id_user_id_user_step_user_line_num~",
+                table: "solutionsbyusers",
+                columns: new[] { "session_id", "user_id", "user_step", "user_line_number", "order_number", "test_id" },
+                unique: true);
 
             migrationBuilder.CreateIndex(
                 name: "IX_SolutionsByUsers_UserId",
@@ -365,14 +394,33 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                 column: "algo_id");
 
             migrationBuilder.CreateIndex(
-                name: "IX_trackedvariables_algo_id_algo_step",
+                name: "IX_teststepresponses_test_id_algo_step",
+                table: "teststepresponses",
+                columns: new[] { "test_id", "algo_step" },
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_trackedvariables_algo_id_algo_step_var_name",
                 table: "trackedvariables",
-                columns: new[] { "algo_id", "algo_step" });
+                columns: new[] { "algo_id", "algo_step", "var_name" },
+                unique: true);
 
             migrationBuilder.CreateIndex(
                 name: "IX_Users_group_id",
                 table: "users",
                 column: "group_id");
+
+            migrationBuilder.CreateIndex(
+                name: "IX_variables_solutions_by_programs_program_step_program_line_n~",
+                table: "variables_solutions_by_programs",
+                columns: new[] { "program_step", "program_line_number", "order_number", "test_id", "var_name" },
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "IX_variables_solutions_by_users_user_step_user_line_number_ord~",
+                table: "variables_solutions_by_users",
+                columns: new[] { "user_step", "user_line_number", "order_number", "test_id", "var_name" },
+                unique: true);
         }
 
         /// <inheritdoc />

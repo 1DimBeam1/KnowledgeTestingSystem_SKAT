@@ -537,4 +537,51 @@
     font-size: 0.9em;
     box-sizing: border-box; /* Важно, чтобы padding не увеличивал размер */
 }
+
+/* Стили для dropdown навигации по шагам */
+.natp-step-navigation {
+    margin-bottom: 1.5rem;
+    padding: 1rem;
+    background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    border-radius: 8px;
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+}
+
+.natp-step-navigation label {
+    display: block;
+    margin-bottom: 0.5rem;
+    font-weight: 600;
+    font-size: 0.95rem;
+    color: white;
+}
+
+.natp-step-navigation select {
+    width: 100%;
+    padding: 0.75rem;
+    border: 2px solid rgba(255, 255, 255, 0.3);
+    border-radius: 6px;
+    background-color: rgba(255, 255, 255, 0.95);
+    color: #2c3e50;
+    font-size: 1rem;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.natp-step-navigation select:hover {
+    border-color: white;
+    background-color: white;
+}
+
+.natp-step-navigation select:focus {
+    outline: none;
+    border-color: #ffd700;
+    box-shadow: 0 0 0 3px rgba(255, 215, 0, 0.3);
+}
+
+.natp-step-navigation select option {
+    padding: 0.5rem;
+    font-size: 0.95rem;
+}
+
 /*/////////////////////////////////////////////////////////////////////////////////////////////////////////////////////*/

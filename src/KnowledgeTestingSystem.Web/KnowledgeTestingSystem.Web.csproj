@@ -6,6 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <BlazorDisableThrowNavigationException>true</BlazorDisableThrowNavigationException>
     <DefaultNamespace>KnowledgeTestingSystem.Web</DefaultNamespace>
+    <InternalsVisibleTo>KnowledgeTestingSystem.Tests</InternalsVisibleTo>
   </PropertyGroup>
 
   <ItemGroup>

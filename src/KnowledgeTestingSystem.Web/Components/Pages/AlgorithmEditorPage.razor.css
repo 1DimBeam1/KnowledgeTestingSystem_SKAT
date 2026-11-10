@@ -1,383 +1,468 @@
-﻿﻿ /* wwwroot/css/AlgorithmEditorPage.css */
+﻿/* AlgorithmEditorPage.css — Улучшенный 3-колоночный макет */
+
 /* Общий контейнер страницы */
 .algo-editor-container {
     display: flex;
     flex-direction: column;
-    height: calc(100vh - 3.5rem);
-    background-color: #3a5da0; /* Основной синий фон страницы */
+    height: 100vh;
+    background-color: #2c3e50;
     color: white;
-    font-family: sans-serif; /* Или ваш основной шрифт проекта */
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
     box-sizing: border-box;
-    overflow: hidden; /* Предотвращаем случайные выходы за пределы viewport */
+    overflow: hidden;
 }
 
-/* Верхняя строка с заголовками колонок */
-.algo-header-row {
+/* Верхняя панель с названием */
+.algo-editor-header {
     display: flex;
-    background-color: #0d0d29; /* Темно-синий фон для заголовков колонок */
-    flex-shrink: 0; /* Заголовки не должны сжиматься */
-}
-
-.algo-header-left,
-.algo-header-right {
-    flex: 1; /* Делят ширину поровну, но можно задать и другие пропорции, если нужно */
-    padding: 10px 15px;
-    font-weight: bold;
-    text-align: center;
-    border-bottom: 2px solid #1a1a50;
+    justify-content: space-between;
+    align-items: center;
+    background-color: #1a252f;
+    padding: 8px 20px;
+    flex-shrink: 0;
+    border-bottom: 2px solid #34495e;
+    min-height: 48px;
 }
 
 .algo-header-left {
-    border-right: 2px solid #1a1a50;
+    display: flex;
+    align-items: center;
 }
 
-/* Основная область контента (под заголовками) */
-.algo-main-content {
+.algo-header-center {
     display: flex;
-    flex-grow: 1; /* Занимает всё оставшееся ВЕРТИКАЛЬНОЕ пространство */
-    overflow: hidden; /* Важно, чтобы колонки не вылезали и прокрутка была внутри них, если нужно */
+    align-items: center;
+    justify-content: center;
+    flex: 1;
+    margin: 0 20px;
 }
 
-/* Левая Колонка: Редактор кода и описание */
-.algo-left-column {
-    flex: 0 0 60%;
+.algo-header-right {
     display: flex;
-    flex-direction: column;
-    border-right: 2px solid #0d0d29;
+    align-items: center;
+}
+
+/* Название алгоритма в header */
+.algo-name-inline {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.algo-name-inline label {
+    font-weight: bold;
+    font-size: 14px;
+    color: #ecf0f1;
+    white-space: nowrap;
+}
+
+.algo-name-input-inline {
+    padding: 6px 12px;
+    font-size: 14px;
+    font-weight: 500;
     background-color: #2c3e50;
-    padding: 10px;
-    box-sizing: border-box;
-    overflow: auto;
+    border: 2px solid #3498db;
+    border-radius: 4px;
+    color: white;
+    min-width: 300px;
+    transition: border-color 0.3s;
 }
 
-/* Правая Колонка: Параметры алгоритма */
-.algo-right-column {
-    flex: 0 0 40%; /* Правая колонка занимает 40% ширины */
-    /* Или просто flex: 2; */
-    padding: 15px;
-    box-sizing: border-box;
+.algo-name-input-inline:focus {
+    outline: none;
+    border-color: #2980b9;
+    box-shadow: 0 0 0 2px rgba(52, 152, 219, 0.2);
+}
+
+.algo-name-input-inline::placeholder {
+    color: #7f8c8d;
+}
+
+/* Основная область с 3 колонками — занимает всё оставшееся место */
+.algo-three-columns {
+    display: flex;
+    flex: 1;
+    overflow: hidden;
+    gap: 2px;
+    background-color: #1a252f;
+    min-height: 0;
+}
+
+/* Стили для каждой колонки */
+.algo-column {
     display: flex;
     flex-direction: column;
-    gap: 20px;
-    overflow-y: auto;
+    background-color: #2c3e50;
+    overflow: hidden;
 }
 
-/* Контейнер для редактора Monaco */
+/* Колонка 1: Исполняемый код C# (40%) */
+.algo-column-code {
+    flex: 0 0 40%;
+    border-right: 2px solid #1a252f;
+}
+
+/* Колонка 2: Псевдокод (35%) */
+.algo-column-pseudocode {
+    flex: 0 0 35%;
+    border-right: 2px solid #1a252f;
+}
+
+/* Колонка 3: Маппинг шагов — увеличена (25%) */
+.algo-column-mapping {
+    flex: 0 0 25%;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    min-width: 0;
+}
+
+/* Обёртка для секций маппинга и входных переменных */
+.algo-mapping-columns-wrapper {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    overflow: hidden;
+    gap: 2px;
+}
+
+/* Общие стили для секций */
+.algo-section {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+/* Секция маппинга — занимает 55% */
+.algo-mapping-section {
+    flex: 0 0 55%;
+    min-height: 0;
+}
+
+/* Секция входных переменных — занимает 45% */
+.algo-input-section {
+    flex: 0 0 45%;
+    min-height: 0;
+}
+
+/* Заголовок колонки */
+.algo-column-header {
+    background-color: #34495e;
+    padding: 8px 15px;
+    font-weight: bold;
+    font-size: 13px;
+    text-align: center;
+    border-bottom: 2px solid #1a252f;
+    flex-shrink: 0;
+    color: #ecf0f1;
+}
+
+/* Область редактора кода */
 .algo-code-editor-area {
     flex: 1;
-    min-height: 200px; /* Минимальная высота для редактора, чтобы он не исчезал */
-    display: flex; /* Чтобы BlazorMonaco растянулся */
+    min-height: 0;
+    overflow: hidden;
 }
 
+.algo-pseudocode-editor-area {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+/* Область действий под редактором */
+.algo-editor-actions {
+    padding: 10px 15px;
+    background-color: #34495e;
+    border-top: 2px solid #1a252f;
+    flex-shrink: 0;
+}
+
+/* Стили для Monaco редакторов */
 ::deep .monaco-editor-container {
     height: 100%;
     width: 100%;
 }
 
-/* Секция описания алгоритма под редактором */
-.algo-description-section {
-    /* background-color: #3a5da0;  */ /* Можно оставить этот фон или убрать, чтобы был фон левой колонки */
-    padding: 10px;
-    border-radius: 4px;
-    border: 1px solid #0d0d29;
+/* Контейнер маппинга */
+.algo-mapping-container {
+    flex: 1;
+    padding: 12px;
+    overflow-y: auto;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    flex-shrink: 0; /* Секция описания не должна сжиматься по вертикали */
-    /* Можно задать max-height, если описание может быть слишком большим */
-    /* max-height: 250px; */
-    /* overflow-y: auto; */ /* Если описание может быть большим и нужна прокрутка */
 }
 
-.algo-description-input-row {
-    display: flex;
-    align-items: center;
-    gap: 10px;
+.algo-mapping-table-wrapper {
+    overflow-x: auto;
+    margin-bottom: 15px;
+    flex: 1;
 }
 
-    .algo-description-input-row label {
-        white-space: nowrap;
-        flex-shrink: 0;
-    }
+/* Таблица маппинга */
+.algo-mapping-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+}
 
-    .algo-description-input-row input[type="text"] {
-        flex-grow: 1;
-        padding: 8px;
-        background-color: #eef;
-        border: 1px solid #5555bb;
-        border-radius: 4px;
-        color: #1a1a50;
-        min-width: 0; /* Для правильной работы flex-grow в некоторых случаях */
-    }
+.algo-mapping-table thead {
+    background-color: #34495e;
+    position: sticky;
+    top: 0;
+    z-index: 10;
+}
 
-.algo-btn {
-    padding: 8px 15px;
-    color: white;
-    border: none;
-    border-radius: 4px;
-    cursor: pointer;
+.algo-mapping-table th {
+    padding: 10px 8px;
+    text-align: left;
     font-weight: bold;
-    white-space: nowrap; /* Чтобы текст на кнопке не переносился */
+    color: #ecf0f1;
+    border-bottom: 2px solid #1a252f;
+    white-space: nowrap;
+    font-size: 12px;
 }
 
-.algo-btn-add-desc,
-.algo-btn-compile {
-    background-color: #1a1a50;
+.algo-mapping-table td {
+    padding: 8px;
+    border-bottom: 1px solid #34495e;
+    vertical-align: middle;
 }
 
-.algo-btn-compile {
-    align-self: flex-start;
+.algo-mapping-table tr:hover {
+    background-color: #34495e;
 }
 
-    .algo-btn-add-desc:hover,
-    .algo-btn-compile:hover {
-        background-color: #333399;
-    }
-
-.algo-description-preview {
-    background-color: #cccccc;
-    min-height: 100px;
-    /* max-height: 200px; */ /* Если нужно ограничить высоту */
-    flex-grow: 1; /* Если хотите, чтобы область предпросмотра занимала доступное место в секции описания */
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border: 1px solid #aaaaaa;
-    border-radius: 4px;
-    overflow: hidden;
-}
-
-    .algo-description-preview img {
-        max-width: 100%;
-        max-height: 100%;
-        object-fit: contain;
-    }
-
-.algo-no-preview {
-    color: #555;
-    font-style: italic;
-}
-
-/* Правая колонка - Стили для группы параметров */
-.algo-param-group label {
-    display: block;
-    margin-bottom: 5px;
-    font-weight: bold;
-}
-
-.algo-param-group textarea,
-.algo-param-group input[type="text"] {
+/* Поля ввода в маппинге */
+.mapping-input {
     width: 100%;
     padding: 8px;
-    background-color: #cccccc;
-    border: 1px solid #aaaaaa;
+    background-color: #2c3e50;
+    border: 1px solid #3498db;
     border-radius: 4px;
-    color: #333;
+    color: white;
+    font-size: 13px;
     box-sizing: border-box;
-    font-family: inherit;
-    font-size: 0.9em;
+    transition: border-color 0.2s;
 }
 
-.algo-param-group textarea {
-    resize: vertical;
-    min-height: 60px;
+.mapping-input:focus {
+    outline: none;
+    border-color: #2980b9;
+    box-shadow: 0 0 0 2px rgba(52, 152, 219, 0.2);
 }
 
-/* Кнопка "Добавить алгоритм" в правой колонке */
-.algo-btn-add-algorithm {
-    background-color: #008000;
-    padding: 10px 20px;
-    align-self: flex-end; /* Кнопка справа */
-    margin-top: auto; /* Прижимает кнопку к низу правой колонки, если есть свободное место */
+.mapping-input::placeholder {
+    color: #7f8c8d;
 }
 
-    .algo-btn-add-algorithm:hover {
-        background-color: #006400;
-    }
-
-/* Стили для кнопки "Назад" и тултипа */
-.algo-editor-header-controls {
-    background-color: #0d0d29; /* Тот же фон, что и у заголовков колонок */
-    padding: 8px 15px;
-    display: flex;
+/* Секция входных переменных — компактная */
+.algo-input-variables-section {
+    padding: 12px;
+    background-color: #34495e;
+    border-top: 2px solid #1a252f;
     flex-shrink: 0;
+    max-height: 45%;
+    display: flex;
+    flex-direction: column;
 }
 
-.algo-btn-back {
-    background-color: #4a5a6a; /* Нейтральный цвет */
-    color: white;
-    border: none;
-    padding: 8px 15px;
+.algo-input-variables-list {
+    overflow-y: auto;
+    margin-bottom: 8px;
+    flex: 1;
+}
+
+.input-setup-item {
+    background-color: #2c3e50;
+    border: 1px solid #34495e;
     border-radius: 4px;
-    cursor: pointer;
-    font-weight: bold;
+    padding: 8px;
+    margin-bottom: 8px;
 }
 
-    .algo-btn-back:hover {
-        background-color: #5a6a7a;
-    }
-
-.help-tooltip {
-    display: inline-block;
-    margin-left: 5px;
-    cursor: help;
-    border: 1px solid #fff;
-    border-radius: 50%;
-    width: 16px;
-    height: 16px;
-    line-height: 16px;
-    text-align: center;
-    font-size: 12px;
-    font-weight: bold;
-    background-color: #5555bb;
-    color: white;
-}
-
-.algo-editor-header-controls {
-    /* ... существующие стили ... */
-    justify-content: space-between; /* Чтобы кнопки "Назад" и "Удалить" разошлись */
-    align-items: center;
-}
-
-.algo-btn-delete {
-    background-color: #dc3545; /* Красный цвет для удаления */
-    /* остальные стили как у .algo-btn */
-    padding: 8px 15px;
-    color: white;
-    border: none;
-    border-radius: 4px;
-    cursor: pointer;
-    font-weight: bold;
-    white-space: nowrap;
-}
-
-    .algo-btn-delete:hover {
-        background-color: #c82333;
-    }
-
-.tracking-step-item {
-    border: 1px solid #0d0d29;
-    border-radius: 4px;
-    padding: 10px;
-    margin-bottom: 15px;
-    background-color: #3e5569; /* Немного другой фон для выделения */
-}
-
-.tracking-step-header {
+.input-setup-header {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-bottom: 10px;
+    margin-bottom: 6px;
     font-weight: bold;
+    font-size: 12px;
+    color: #ecf0f1;
+}
+
+.input-setup-fields {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.input-field {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.input-field label {
+    font-size: 11px;
+    color: #bdc3c7;
+    font-weight: 500;
+}
+
+/* Кнопки */
+.algo-btn {
+    padding: 8px 16px;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: bold;
+    font-size: 13px;
+    transition: all 0.2s;
+    white-space: nowrap;
+}
+
+.algo-btn-back {
+    background-color: #7f8c8d;
+    padding: 6px 12px;
+    font-size: 12px;
+}
+
+.algo-btn-back:hover {
+    background-color: #95a5a6;
+}
+
+.algo-btn-delete {
+    background-color: #e74c3c;
+    font-size: 12px;
+    padding: 6px 12px;
+}
+
+.algo-btn-delete:hover {
+    background-color: #c0392b;
+}
+
+.algo-btn-compile {
+    background-color: #3498db;
+    align-self: flex-start;
+    padding: 10px 20px;
+    font-size: 14px;
+}
+
+.algo-btn-compile:hover {
+    background-color: #2980b9;
+}
+
+.algo-btn-save {
+    background-color: #27ae60;
+    width: 100%;
+    padding: 12px;
+    font-size: 14px;
+    margin-top: 10px;
+}
+
+.algo-btn-save:hover {
+    background-color: #229954;
+}
+
+.btn-add-step {
+    background-color: #3498db;
+    width: 100%;
+    padding: 10px;
+    font-size: 13px;
+}
+
+.btn-add-step:hover {
+    background-color: #2980b9;
+}
+
+.btn-add-input {
+    background-color: #9b59b6;
+}
+
+.btn-add-input:hover {
+    background-color: #8e44ad;
 }
 
 .btn-remove-step {
     background: none;
     border: none;
-    color: #ffdddd;
+    color: #e74c3c;
     cursor: pointer;
-    font-size: 1.2em;
-    padding: 0 5px;
+    font-size: 16px;
+    padding: 4px 8px;
+    border-radius: 4px;
+    transition: all 0.2s;
 }
 
-    .btn-remove-step:hover {
-        color: #ff8888;
-    }
-
-.tracking-step-item .form-group { /* Специфично для инпутов внутри шага */
-    margin-bottom: 8px;
+.btn-remove-step:hover {
+    color: #c0392b;
+    background-color: rgba(231, 76, 60, 0.1);
 }
 
-    .tracking-step-item .form-group label {
-        font-size: 0.85em;
-        color: #f0f0f0; /* Светлее для лучшей читаемости на темном фоне шага */
-        margin-bottom: 3px;
-    }
-
-    .tracking-step-item .form-group input[type="text"],
-    .tracking-step-item .form-group input[type="number"] {
-        background-color: #eef; /* Как основные инпуты */
-        border: 1px solid #5555bb;
-        color: #1a1a50;
-        font-size: 0.9em; /* Чуть меньше, если нужно */
-    }
-
-.btn-add-step {
-    background-color: #1a1a50; /* Как другие управляющие кнопки */
-    display: block; /* Чтобы занимала всю ширину родителя, если он не flex */
-    margin-top: 10px; /* Отступ от последнего шага или группы */
-}
-
-    .btn-add-step:hover {
-        background-color: #333399;
-    }
-
-.input-setup-list {
-    /* max-height: 200px; /* Ограничение высоты, если нужно */
-    /* overflow-y: auto;  /* Скролл, если много элементов */
-}
-
-.input-value-setup-item { /* Может наследовать стили от .tracking-step-item или иметь свои */
-    background-color: #3a506b; /* Немного другой оттенок для отличия от шагов отслеживания */
-}
-
-.compilation-status { /* Общее название класса, можно оставить */
+/* Статус компиляции */
+.compilation-status {
     margin-top: 10px;
     padding: 10px;
     border-radius: 4px;
-    font-size: 0.9em;
-    white-space: pre-wrap; /* Сохраняет пробелы и переносы строк из текста */
+    font-size: 12px;
+    white-space: pre-wrap;
     border: 1px solid transparent;
-    max-height: 200px; /* Ограничение высоты, если вывод очень большой */
-    overflow-y: auto; /* Добавить скролл, если вывод большой */
-    text-align: left; /* Обычно ошибки/вывод лучше читать с выравниванием по левому краю */
+    max-height: 150px;
+    overflow-y: auto;
+    text-align: left;
     line-height: 1.4;
 }
 
 .status-success {
-    background-color: #d1e7dd; /* Светло-зеленый Bootstrap-like */
-    color: #0f5132; /* Темно-зеленый Bootstrap-like */
-    border-color: #badbcc;
+    background-color: rgba(39, 174, 96, 0.2);
+    color: #2ecc71;
+    border-color: #27ae60;
 }
 
 .status-error {
-    background-color: #f8d7da; /* Светло-красный Bootstrap-like */
-    color: #842029; /* Темно-красный Bootstrap-like */
-    border-color: #f5c2c7;
+    background-color: rgba(231, 76, 60, 0.2);
+    color: #e74c3c;
+    border-color: #e74c3c;
 }
 
+/* Модальные окна */
 .modal-overlay {
     position: fixed;
     top: 0;
     left: 0;
     width: 100%;
     height: 100%;
-    background-color: rgba(0, 0, 0, 0.6);
+    background-color: rgba(0, 0, 0, 0.7);
     display: flex;
     justify-content: center;
     align-items: center;
-    z-index: 1050; /* Выше других элементов, если есть перекрытия */
+    z-index: 1050;
 }
 
 .modal-content {
-    background-color: #fff;
-    color: #333;
-    padding: 20px 25px;
-    border-radius: 5px;
-    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2);
+    background-color: #2c3e50;
+    color: #ecf0f1;
+    padding: 25px;
+    border-radius: 8px;
+    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
     width: 90%;
-    max-width: 400px;
+    max-width: 450px;
     text-align: center;
+    border: 2px solid #34495e;
 }
 
-    .modal-content h4 {
-        margin-top: 0;
-        margin-bottom: 15px;
-    }
+.modal-content h4 {
+    margin-top: 0;
+    margin-bottom: 15px;
+    color: #3498db;
+}
 
-    .modal-content p {
-        margin-bottom: 20px;
-    }
+.modal-content p {
+    margin-bottom: 20px;
+    line-height: 1.5;
+}
 
 .modal-actions {
     display: flex;
@@ -386,44 +471,93 @@
 }
 
 .modal-btn {
-    padding: 8px 15px;
-    border-radius: 4px;
+    padding: 10px 18px;
+    border-radius: 6px;
     cursor: pointer;
     font-weight: bold;
-    border: 1px solid transparent;
+    border: 2px solid transparent;
+    transition: all 0.2s;
 }
 
 .btn-secondary {
-    background-color: #6c757d;
+    background-color: #7f8c8d;
     color: white;
-    border-color: #6c757d;
+    border-color: #7f8c8d;
 }
 
-    .btn-secondary:hover {
-        background-color: #5a6268;
-        border-color: #545b62;
-    }
+.btn-secondary:hover {
+    background-color: #6c7a7d;
+    border-color: #6c7a7d;
+}
 
 .btn-danger {
-    background-color: #dc3545;
+    background-color: #e74c3c;
     color: white;
-    border-color: #dc3545;
+    border-color: #e74c3c;
 }
 
-    .btn-danger:hover {
-        background-color: #c82333;
-        border-color: #bd2130;
-    }
+.btn-danger:hover {
+    background-color: #c0392b;
+    border-color: #c0392b;
+}
 
 .btn-save {
-    background-color: #28a745; /* Зеленый фон */
-    color: white; /* Белый текст */
-    border-color: #28a745; /* Зеленая рамка */
-    padding: 8px 16px; /* Отступы для красоты */
-    border-radius: 4px; /* Скругленные углы */
+    background-color: #27ae60;
+    color: white;
+    border-color: #27ae60;
 }
 
-    .btn-save:hover {
-        background-color: #218838; /* Темнее при наведении */
-        border-color: #1e7e34;
+.btn-save:hover {
+    background-color: #229954;
+    border-color: #229954;
+}
+
+/* Секция сохранения */
+.algo-save-section {
+    padding: 10px 12px;
+    background-color: #34495e;
+    border-top: 2px solid #1a252f;
+    flex-shrink: 0;
+}
+
+/* Скроллбары */
+.algo-mapping-container::-webkit-scrollbar,
+.algo-input-variables-list::-webkit-scrollbar {
+    width: 8px;
+}
+
+.algo-mapping-container::-webkit-scrollbar-track,
+.algo-input-variables-list::-webkit-scrollbar-track {
+    background: #1a252f;
+}
+
+.algo-mapping-container::-webkit-scrollbar-thumb,
+.algo-input-variables-list::-webkit-scrollbar-thumb {
+    background: #34495e;
+    border-radius: 4px;
+}
+
+.algo-mapping-container::-webkit-scrollbar-thumb:hover,
+.algo-input-variables-list::-webkit-scrollbar-thumb:hover {
+    background: #3498db;
+}
+
+/* Адаптивность для мобильных устройств */
+@media (max-width: 768px) {
+    .algo-three-columns {
+        flex-direction: column;
     }
+    
+    .algo-column {
+        flex: none !important;
+        width: 100% !important;
+        border-right: none !important;
+        border-bottom: 2px solid #1a252f;
+    }
+    
+    .algo-column-code,
+    .algo-column-pseudocode,
+    .algo-column-mapping {
+        min-height: 300px;
+    }
+}

@@ -10,7 +10,32 @@
 .sidebar {
     background-color: #1a1a50;
     width: 250px;
+    min-width: 250px;
     flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    transition: width 0.3s ease, min-width 0.3s ease;
+    overflow: hidden;
+    position: relative;
+}
+
+.sidebar.collapsed {
+    width: 44px;
+    min-width: 44px;
+    overflow: hidden;
+}
+
+/* Скрываем NavMenu при сворачивании */
+.sidebar.collapsed nav,
+.sidebar.collapsed .nav-scrollable,
+.sidebar.collapsed .admin-profile-items,
+.sidebar.collapsed .nav-links-group {
+    display: none !important;
+}
+
+/* Скрываем логотип SKAT при сворачивании, оставляем только кнопку */
+.sidebar.collapsed .navbar-brand {
+    display: none;
 }
 
 main {
@@ -18,11 +43,13 @@ main {
     display: flex;
     flex-direction: column;
     overflow: hidden;
+    min-width: 0;
 }
 
 .content {
     flex-grow: 1;
     overflow-y: auto;
+    min-height: 0;
 }
 
 .content.px-0 {
@@ -30,4 +57,17 @@ main {
     padding-right: 0 !important;
     padding-top: 0 !important;
     padding-bottom: 0 !important;
+}
+
+/* Full screen mode for test pages */
+.page.full-screen-mode {
+    flex-direction: row;
+}
+
+.page.full-screen-mode main {
+    width: 100%;
+}
+
+.page.full-screen-mode .sidebar {
+    display: none;
 }

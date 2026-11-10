@@ -58,7 +58,6 @@
                 </div>
 
                 <div class="natp-solution-steps-area">
-
                     @foreach (var instance in DisplayedStepInstances)
                     {
                         <div class="natp-step-entry @GetInstanceStatusClass(instance.Status)" @key="instance.InstanceId">
@@ -167,17 +166,29 @@
                 </div>
             </div>
 
-            <!-- Правая Колонка: Изображение, Описание шагов, Кнопки -->
+            <!-- Правая Колонка: Псевдокод, Описание шагов, Кнопки -->
             <div class="natp-right-panel">
-                <div class="natp-image-container">
-                    @if (!string.IsNullOrEmpty(taskImageUrl))
-                    {
-                        <img src="@taskImageUrl" alt="Отслеживаемые переменные: @(currentTask?.AlgorithmName)" />
-                    }
-                    else
-                    {
-                        <span>Изображение алгоритма</span>
-                    }
+                <div class="natp-pseudocode-container">
+                    <div class="natp-panel-title">Псевдокод алгоритма</div>
+                    <div class="natp-steps-list-content">
+                        @if (!string.IsNullOrEmpty(currentPseudoCode))
+                        {
+                            <ol class="natp-pseudocode-list">
+                                @for (int i = 0; i < currentPseudoCodeLines.Count; i++)
+                                {
+                                    var line = currentPseudoCodeLines[i];
+                                    var hasVariables = currentPseudoCodeLineVariables.ContainsKey(i + 1);
+                                    <li class="@(hasVariables ? "natp-pseudocode-line-with-variables" : "")">
+                                        @line @(hasVariables ? $"[{string.Join(", ", currentPseudoCodeLineVariables[i + 1])}]" : "")
+                                    </li>
+                                }
+                            </ol>
+                        }
+                        else
+                        {
+                            <p>Псевдокод не указан.</p>
+                        }
+                    </div>
                 </div>
                 <div class="natp-algorithm-steps-description">
                     <div class="natp-panel-title">Описание шагов алгоритма</div>
@@ -186,8 +197,8 @@
                         {
                             @foreach (var step in currentTask.AlgorithmSteps.Where(s => s.OriginalStepNumberInDb != 0))
                             {
-                                <div class="natp-algo-step-item" title="@step.ParsedDescription">
-                                    Шаг @step.DisplayStepNumber: @step.ParsedDescription
+                                <div class="natp-algo-step-item" title="@step.Description">
+                                    Шаг @step.DisplayStepNumber: @step.Description
                                 </div>
                             }
                         }
@@ -225,6 +236,23 @@
     private bool IsProcessingAction = false;    
     private string? fieldValidationErrorMessage;
 
+    // DTO для псевдокода
+    public class AlgorithmPseudoCodeDto
+    {
+        public int AlgoId { get; set; }
+        public string PseudoCode { get; set; } = string.Empty;
+        public List<PseudoCodeStepDto> Steps { get; set; } = new();
+    }
+
+    public class PseudoCodeStepDto
+    {
+        public int StepNumber { get; set; }
+        public int PseudoCodeLine { get; set; }
+        public string StepDescription { get; set; } = string.Empty;
+        public string DisplayStepNumber { get; set; } = string.Empty;
+        public List<string> Variables { get; set; } = new();
+    }
+
     [Parameter]
     public int SessionId { get; set; }
 
@@ -241,6 +269,10 @@
     private string AllTasksStateKey => $"{SessionStateKeyBase}_AllTasksStates";
     private AllTasksSessionState currentSessionFullState = new AllTasksSessionState();
     private EvaluationResponseDto? lastEvaluationResult;
+    
+    // --- Dropdown навигация по шагам ---
+    private int selectedStepIndex = 0;
+    
     // --- Данные сессии и заданий ---
     private string sessionTitle = "Загрузка...";
     private TimeSpan sessionTimeLimit;
@@ -250,7 +282,9 @@
 
     // --- Данные текущего задания ---
     private string currentTaskFormulation = "Загрузка описания задания...";
-    private string? taskImageUrl = null;
+    private string currentPseudoCode = string.Empty;
+    private List<string> currentPseudoCodeLines = new List<string>();
+    private Dictionary<int, List<string>> currentPseudoCodeLineVariables = new Dictionary<int, List<string>>();
     private string InitialStateDescription { get; set; } = string.Empty; // Для Шага 0 (текст + известные значения)
     //private List<VariableInputData> StepZeroUserInputs { get; set; } = new List<VariableInputData>(); // Поля для ввода Шага 0
 
@@ -366,25 +400,28 @@
         public string FullDescriptionFromDb { get; set; } = string.Empty; // Исходное Description из Algorithmstep
 
         // --- НОВЫЕ ВЫЧИСЛЯЕМЫЕ СВОЙСТВА ---
-        private string _parsedDescription = string.Empty;
-        public string ParsedDescription
+        private string _stepDescription = string.Empty;
+        private string _displayStepNumber = string.Empty;
+        
+        public string Description
         {
             get
             {
-                if (string.IsNullOrEmpty(_parsedDescription) && !string.IsNullOrEmpty(FullDescriptionFromDb))
+                if (string.IsNullOrEmpty(_stepDescription) && !string.IsNullOrEmpty(FullDescriptionFromDb))
                 {
                     ParseFullDescription();
                 }
-                return _parsedDescription;
+                return _stepDescription;
             }
         }
+        
+        public string StepDescription => Description;
 
-        private string? _displayStepNumber; // Номер, который будет на кнопке (может быть строкой "1.1", "А" и т.д.)
         public string DisplayStepNumber
         {
             get
             {
-                if (_displayStepNumber == null && !string.IsNullOrEmpty(FullDescriptionFromDb))
+                if (string.IsNullOrEmpty(_displayStepNumber) && !string.IsNullOrEmpty(FullDescriptionFromDb))
                 {
                     ParseFullDescription();
                 }
@@ -401,7 +438,7 @@
         {
             if (string.IsNullOrEmpty(FullDescriptionFromDb))
             {
-                _parsedDescription = string.Empty;
+                _stepDescription = string.Empty;
                 _displayStepNumber = OriginalStepNumberInDb.ToString(); // По умолчанию, если описание пустое
                 return;
             }
@@ -409,18 +446,18 @@
             var parts = FullDescriptionFromDb.Split(new[] { ';' }, 2, StringSplitOptions.RemoveEmptyEntries);
             if (parts.Length == 2)
             {
-                _parsedDescription = parts[0].Trim();
+                _stepDescription = parts[0].Trim();
                 _displayStepNumber = parts[1].Trim();
             }
             else if (parts.Length == 1)
             {
-                _parsedDescription = parts[0].Trim();
+                _stepDescription = parts[0].Trim();
                 // Если номер не найден после ';', используем OriginalStepNumberInDb
                 _displayStepNumber = OriginalStepNumberInDb.ToString();
             }
             else // Пустая строка или только ';'
             {
-                _parsedDescription = FullDescriptionFromDb; // Оставляем как есть
+                _stepDescription = FullDescriptionFromDb; // Оставляем как есть
                 _displayStepNumber = OriginalStepNumberInDb.ToString();
             }
         }
@@ -604,7 +641,7 @@
                     var stepInfo = new AlgorithmStepInfo
                         {
                             OriginalStepNumberInDb = s.AlgoStep,       // Используем новое имя
-                            FullDescriptionFromDb = s.Description,
+                            FullDescriptionFromDb = s.StepDescription,
                             VariablesToTrack = s.TrackedVariables
                                     .OrderBy(tv => tv.Sequence)
                                     .Select(tv =>
@@ -659,7 +696,7 @@
                 var stepZero = algoSteps.FirstOrDefault(s => s.OriginalStepNumberInDb == 0);
                 // if (stepZero != null)
                 // {
-                //     initialStateDesc = $"Шаг 0: {stepZero.ParsedDescription}\nНачальные значения:\n";
+                //     initialStateDesc = $"Шаг 0: {stepZero.Description}\nНачальные значения:\n";
                 //     if (stepZero.VariablesToTrack.Any())
                 //     {
                 //         foreach (var variable in stepZero.VariablesToTrack)
@@ -834,7 +871,7 @@
         await SaveCurrentTaskProgressAsync();
     }
 
-    private Dictionary<int, string?> algorithmImageCache = new Dictionary<int, string?>();
+    private Dictionary<int, Services.AlgorithmApiService.AlgorithmPseudoCodeDto> pseudoCodeCache = new Dictionary<int, Services.AlgorithmApiService.AlgorithmPseudoCodeDto>();
 
     private async Task SetCurrentTask(int index, bool initialSetup = false)
     {
@@ -855,30 +892,41 @@
         for (int i = 0; i < sessionTasks.Count; i++) sessionTasks[i].IsCurrent = (i == index);
 
         currentTaskFormulation = currentTask.Description;
-        taskImageUrl = null;
+        currentPseudoCode = string.Empty;
+        currentPseudoCodeLines.Clear();
+        currentPseudoCodeLineVariables.Clear();
         InitialStateDescription = currentTask.TaskInitialStateDescription;
 
         if (currentTask != null)
         {
-            // Загружаем или берем из кэша изображение алгоритма
-            if (algorithmImageCache.TryGetValue(currentTask.AlgorithmId, out var cachedUrl))
+            // Загружаем или берем из кэша псевдокод алгоритма
+            if (pseudoCodeCache.TryGetValue(currentTask.AlgorithmId, out var cachedPseudoCode))
             {
-                taskImageUrl = cachedUrl;
-                Console.WriteLine($"Изображение для AlgoId {currentTask.AlgorithmId} взято из кэша.");
+                currentPseudoCode = cachedPseudoCode.PseudoCode;
+                currentPseudoCodeLines = currentPseudoCode.Split('\n').Select(l => l.Trim()).Where(l => !string.IsNullOrEmpty(l)).ToList();
+                currentPseudoCodeLineVariables = cachedPseudoCode.Steps
+                    .Where(s => !string.IsNullOrEmpty(s.Description))
+                    .ToDictionary(s => s.PseudoCodeLine, s => s.Variables);
+                Console.WriteLine($"Псевдокод для AlgoId {currentTask.AlgorithmId} взято из кэша.");
             }
             else
             {
-                Console.WriteLine($"Запрос изображения для AlgoId {currentTask.AlgorithmId}...");
-                taskImageUrl = await AlgorithmService.GetAlgorithmPictureUrlAsync(currentTask.AlgorithmId);
-                if (taskImageUrl != null)
+                Console.WriteLine($"Запрос псевдокода для AlgoId {currentTask.AlgorithmId}...");
+                var pseudoCodeResult = await AlgorithmService.GetAlgorithmPseudoCodeAsync(currentTask.AlgorithmId);
+                if (pseudoCodeResult != null)
                 {
-                    algorithmImageCache[currentTask.AlgorithmId] = taskImageUrl;
-                    Console.WriteLine($"Изображение для AlgoId {currentTask.AlgorithmId} загружено и закэшировано.");
+                    currentPseudoCode = pseudoCodeResult.PseudoCode;
+                    currentPseudoCodeLines = currentPseudoCode.Split('\n').Select(l => l.Trim()).Where(l => !string.IsNullOrEmpty(l)).ToList();
+                    currentPseudoCodeLineVariables = pseudoCodeResult.Steps
+                        .Where(s => !string.IsNullOrEmpty(s.Description))
+                        .ToDictionary(s => s.PseudoCodeLine, s => s.Variables);
+                    pseudoCodeCache[currentTask.AlgorithmId] = pseudoCodeResult;
+                    Console.WriteLine($"Псевдокод для AlgoId {currentTask.AlgorithmId} загружен и закэширован.");
                 }
                 else
                 {
-                    algorithmImageCache[currentTask.AlgorithmId] = null; // Кэшируем факт отсутствия, чтобы не запрашивать снова
-                    Console.WriteLine($"Не удалось загрузить изображение для AlgoId {currentTask.AlgorithmId}.");
+                    pseudoCodeCache[currentTask.AlgorithmId] = null!; // Кэшируем факт отсутствия, чтобы не запрашивать снова
+                    Console.WriteLine($"Не удалось загрузить псевдокод для AlgoId {currentTask.AlgorithmId}.");
                 }
             }
 
@@ -934,7 +982,7 @@
         var newInstance = new ActiveStepInstance
             {
                 OriginalStepNumber = algoStep.OriginalStepNumberInDb,
-                Description = algoStep.ParsedDescription,   
+                Description = algoStep.Description,   
                 DisplayOrder = DisplayedStepInstances.Count + 1, // Устанавливаем DisplayOrder
                 UserInputs = new List<VariableInputData>()
             };
@@ -1391,6 +1439,11 @@
         if (DisplayedStepInstances.Remove(instanceToRemove))
         {
             ReindexDisplayedSteps();
+            // Обновляем selectedStepIndex если нужно
+            if (selectedStepIndex >= DisplayedStepInstances.Count)
+            {
+                selectedStepIndex = Math.Max(0, DisplayedStepInstances.Count - 1);
+            }
             await SaveCurrentTaskProgressAsync(); // Сохраняем состояние текущего задания
             StateHasChanged();
         }
@@ -1403,6 +1456,17 @@
         {
             DisplayedStepInstances[i].DisplayOrder = i + 1;
         }
+        // Обновляем selectedStepIndex если нужно
+        if (selectedStepIndex >= DisplayedStepInstances.Count)
+        {
+            selectedStepIndex = Math.Max(0, DisplayedStepInstances.Count - 1);
+        }
+    }
+
+    private void HandleStepNavigation()
+    {
+        // Просто обновляем UI, чтобы подсветить выбранный шаг
+        StateHasChanged();
     }
 
     private async Task ProcessSessionCompletion(string reason, float? finalScore)
@@ -1545,7 +1609,7 @@
         var newInstance = new ActiveStepInstance
             {
                 OriginalStepNumber = nextStepTemplate.OriginalStepNumberInDb,
-                Description = nextStepTemplate.ParsedDescription, // Записываем чистое описание
+                Description = nextStepTemplate.Description, // Записываем чистое описание
                 DisplayStepNumberFromAlgo = nextStepTemplate.DisplayStepNumber, // Записываем номер для отображения
                 DisplayOrder = DisplayedStepInstances.Any() ? DisplayedStepInstances.Max(di => di.DisplayOrder) + 1 : 1,
                 UserInputs = new List<VariableInputData>()
@@ -1594,6 +1658,9 @@
         }
         DisplayedStepInstances.Add(newInstance);
         DisplayedStepInstances = DisplayedStepInstances.OrderBy(di => di.DisplayOrder).ToList(); // На всякий случай, если порядок важен
+        
+        // Обновляем selectedStepIndex на последний добавленный шаг
+        selectedStepIndex = DisplayedStepInstances.Count - 1;
 
         await SaveTaskSpecificStateAsync();
         StateHasChanged();
@@ -1601,16 +1668,16 @@
 
     private async Task ClearTables()
     {
-        string sqlDeleteUserSolutions = @"DELETE FROM public.""SolutionsByUsers"" WHERE 1=1;";
+        string sqlDeleteUserSolutions = @"DELETE FROM public.solutionsbyusers WHERE 1=1;";
         await Db.Database.ExecuteSqlRawAsync(sqlDeleteUserSolutions);
 
-        string sqlDeleteProgramSolutions = @"DELETE FROM public.""SolutionsByPrograms"" WHERE 1=1;";
+        string sqlDeleteProgramSolutions = @"DELETE FROM public.solutionsbyprograms WHERE 1=1;";
         await Db.Database.ExecuteSqlRawAsync(sqlDeleteProgramSolutions);
 
-        string sqlDeleteVarProgramSolutions = @"DELETE FROM public.""VariablesSolutionsByPrograms"" WHERE 1=1;";
+        string sqlDeleteVarProgramSolutions = @"DELETE FROM public.variables_solutions_by_programs WHERE 1=1;";
         await Db.Database.ExecuteSqlRawAsync(sqlDeleteVarProgramSolutions);
 
-        string sqlDeleteVarUserSolutions = @"DELETE FROM public.""VariablesSolutionsByUsers"" WHERE 1=1;";
+        string sqlDeleteVarUserSolutions = @"DELETE FROM public.variables_solutions_by_users WHERE 1=1;";
         await Db.Database.ExecuteSqlRawAsync(sqlDeleteVarUserSolutions);
 
         Console.WriteLine($"Очищены (через SQL)");

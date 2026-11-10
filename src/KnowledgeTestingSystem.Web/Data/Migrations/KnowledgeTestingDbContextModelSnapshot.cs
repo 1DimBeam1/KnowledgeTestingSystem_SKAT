@@ -55,11 +55,11 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                         .HasColumnName("algo_name")
                         .HasDefaultValueSql("''::text");
 
-                    b.Property<string>("PicPath")
+                    b.Property<string>("PseudoCode")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
                         .HasColumnType("text")
-                        .HasColumnName("pic_path")
+                        .HasColumnName("pseudo_code")
                         .HasDefaultValueSql("''::text");
 
                     b.Property<string>("SrcPath")
@@ -82,14 +82,23 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("algo_id");
 
-                    b.Property<string>("Description")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("description");
-
                     b.Property<float>("Difficult")
                         .HasColumnType("real")
                         .HasColumnName("difficult");
+
+                    b.Property<string>("DisplayStepNumber")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("display_step_number");
+
+                    b.Property<int>("PseudoCodeLine")
+                        .HasColumnType("integer")
+                        .HasColumnName("pseudo_code_line");
+
+                    b.Property<string>("StepDescription")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("step_description");
 
                     b.HasKey("AlgoStep", "AlgoId");
 
@@ -108,6 +117,12 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                     b.Property<int>("SessionId")
                         .HasColumnType("integer")
                         .HasColumnName("session_id");
+
+                    b.Property<int>("ConcurrencyToken")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("concurrency_token");
 
                     b.Property<DateTime>("Datetime")
                         .HasColumnType("timestamp with time zone")
@@ -194,66 +209,86 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
 
             modelBuilder.Entity("KnowledgeTestingSystem.Web.Data.Models.SolutionsByProgram", b =>
                 {
-                    b.Property<int>("SessionId")
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
-                        .HasColumnName("session_id");
+                        .HasColumnName("id");
 
-                    b.Property<int>("TestId")
-                        .HasColumnType("integer")
-                        .HasColumnName("test_id");
-
-                    b.Property<int>("ProgramStep")
-                        .HasColumnType("integer")
-                        .HasColumnName("program_step");
-
-                    b.Property<int>("ProgramLineNumber")
-                        .HasColumnType("integer")
-                        .HasColumnName("program_line_number");
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
                     b.Property<int>("OrderNumber")
                         .HasColumnType("integer")
                         .HasColumnName("order_number");
 
+                    b.Property<int>("ProgramLineNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("program_line_number");
+
+                    b.Property<int>("ProgramStep")
+                        .HasColumnType("integer")
+                        .HasColumnName("program_step");
+
+                    b.Property<int>("SessionId")
+                        .HasColumnType("integer")
+                        .HasColumnName("session_id");
+
                     b.Property<float>("StepDifficult")
                         .HasColumnType("real")
                         .HasColumnName("step_difficult");
 
-                    b.HasKey("SessionId", "TestId", "ProgramStep", "ProgramLineNumber", "OrderNumber");
+                    b.Property<int>("TestId")
+                        .HasColumnType("integer")
+                        .HasColumnName("test_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SessionId", "TestId", "ProgramStep", "ProgramLineNumber", "OrderNumber")
+                        .IsUnique();
 
                     b.ToTable("solutionsbyprograms", (string)null);
                 });
 
             modelBuilder.Entity("KnowledgeTestingSystem.Web.Data.Models.SolutionsByUser", b =>
                 {
-                    b.Property<int>("SessionId")
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
-                        .HasColumnName("session_id");
+                        .HasColumnName("id");
 
-                    b.Property<int>("UserId")
-                        .HasColumnType("integer")
-                        .HasColumnName("user_id");
-
-                    b.Property<int>("UserStep")
-                        .HasColumnType("integer")
-                        .HasColumnName("user_step");
-
-                    b.Property<int>("UserLineNumber")
-                        .HasColumnType("integer")
-                        .HasColumnName("user_line_number");
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
                     b.Property<int>("OrderNumber")
                         .HasColumnType("integer")
                         .HasColumnName("order_number");
 
-                    b.Property<int>("TestId")
+                    b.Property<int>("SessionId")
                         .HasColumnType("integer")
-                        .HasColumnName("test_id");
+                        .HasColumnName("session_id");
 
                     b.Property<float>("StepDifficult")
                         .HasColumnType("real")
                         .HasColumnName("step_difficult");
 
-                    b.HasKey("SessionId", "UserId", "UserStep", "UserLineNumber", "OrderNumber", "TestId");
+                    b.Property<int>("TestId")
+                        .HasColumnType("integer")
+                        .HasColumnName("test_id");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer")
+                        .HasColumnName("user_id");
+
+                    b.Property<int>("UserLineNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("user_line_number");
+
+                    b.Property<int>("UserStep")
+                        .HasColumnType("integer")
+                        .HasColumnName("user_step");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SessionId", "UserId", "UserStep", "UserLineNumber", "OrderNumber", "TestId")
+                        .IsUnique();
 
                     b.HasIndex(new[] { "UserId" }, "IX_SolutionsByUsers_UserId");
 
@@ -333,17 +368,20 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
 
             modelBuilder.Entity("KnowledgeTestingSystem.Web.Data.Models.TestStepResponse", b =>
                 {
-                    b.Property<int>("TestId")
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
-                        .HasColumnName("test_id");
+                        .HasColumnName("id");
 
-                    b.Property<int>("AlgoStep")
-                        .HasColumnType("integer")
-                        .HasColumnName("algo_step");
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
                     b.Property<int>("AlgoId")
                         .HasColumnType("integer")
                         .HasColumnName("algo_id");
+
+                    b.Property<int>("AlgoStep")
+                        .HasColumnType("integer")
+                        .HasColumnName("algo_step");
 
                     b.Property<int>("CorrectCount")
                         .HasColumnType("integer")
@@ -353,19 +391,26 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("incorrect_count");
 
-                    b.HasKey("TestId", "AlgoStep", "AlgoId");
+                    b.Property<int>("TestId")
+                        .HasColumnType("integer")
+                        .HasColumnName("test_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TestId", "AlgoStep")
+                        .IsUnique();
 
                     b.ToTable("teststepresponses", (string)null);
                 });
 
             modelBuilder.Entity("KnowledgeTestingSystem.Web.Data.Models.TrackedVariable", b =>
                 {
-                    b.Property<int>("Sequence")
+                    b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
-                        .HasColumnName("sequence");
+                        .HasColumnName("id");
 
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Sequence"));
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
                     b.Property<int>("AlgoId")
                         .HasColumnType("integer")
@@ -379,6 +424,10 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("line_number");
 
+                    b.Property<int?>("Sequence")
+                        .HasColumnType("integer")
+                        .HasColumnName("sequence");
+
                     b.Property<string>("VarName")
                         .IsRequired()
                         .HasColumnType("text")
@@ -389,9 +438,10 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("var_type");
 
-                    b.HasKey("Sequence");
+                    b.HasKey("Id");
 
-                    b.HasIndex(new[] { "AlgoId", "AlgoStep" }, "IX_trackedvariables_algo_id_algo_step");
+                    b.HasIndex("AlgoId", "AlgoStep", "VarName")
+                        .IsUnique();
 
                     b.ToTable("trackedvariables", (string)null);
                 });
@@ -462,23 +512,31 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
 
             modelBuilder.Entity("KnowledgeTestingSystem.Web.Data.Models.VariablesSolutionsByProgram", b =>
                 {
-                    b.Property<int>("ProgramStep")
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
-                        .HasColumnName("program_step");
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("OrderNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("order_number");
 
                     b.Property<int>("ProgramLineNumber")
                         .HasColumnType("integer")
                         .HasColumnName("program_line_number");
 
-                    b.Property<int>("OrderNumber")
+                    b.Property<int>("ProgramStep")
                         .HasColumnType("integer")
-                        .HasColumnName("order_number");
+                        .HasColumnName("program_step");
 
                     b.Property<int>("TestId")
                         .HasColumnType("integer")
                         .HasColumnName("test_id");
 
                     b.Property<string>("VarName")
+                        .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("var_name");
 
@@ -487,20 +545,22 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("var_value");
 
-                    b.HasKey("ProgramStep", "ProgramLineNumber", "OrderNumber", "TestId", "VarName");
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProgramStep", "ProgramLineNumber", "OrderNumber", "TestId", "VarName")
+                        .IsUnique();
 
                     b.ToTable("variables_solutions_by_programs", (string)null);
                 });
 
             modelBuilder.Entity("KnowledgeTestingSystem.Web.Data.Models.VariablesSolutionsByUser", b =>
                 {
-                    b.Property<int>("UserStep")
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
-                        .HasColumnName("user_step");
+                        .HasColumnName("id");
 
-                    b.Property<int>("UserLineNumber")
-                        .HasColumnType("integer")
-                        .HasColumnName("user_line_number");
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
                     b.Property<int>("OrderNumber")
                         .HasColumnType("integer")
@@ -510,20 +570,28 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("test_id");
 
+                    b.Property<int>("UserLineNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("user_line_number");
+
+                    b.Property<int>("UserStep")
+                        .HasColumnType("integer")
+                        .HasColumnName("user_step");
+
                     b.Property<string>("VarName")
+                        .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("var_name");
-
-                    b.Property<int>("UserId")
-                        .HasColumnType("integer")
-                        .HasColumnName("user_id");
 
                     b.Property<string>("VarValue")
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("var_value");
 
-                    b.HasKey("UserStep", "UserLineNumber", "OrderNumber", "TestId", "VarName");
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserStep", "UserLineNumber", "OrderNumber", "TestId", "VarName")
+                        .IsUnique();
 
                     b.ToTable("variables_solutions_by_users", (string)null);
                 });

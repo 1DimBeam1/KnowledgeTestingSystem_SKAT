@@ -417,3 +417,7 @@ code_files/
 
 # Environment variables
 .env
+
+project-description.txt
+
+KnowledgeTestingSystem.Tests/

@@ -1,22 +1,31 @@
 using InterpretatorService.Interfaces;
+using InterpretatorService.Interfaces;
 using KnowledgeTestingSystem.Web.Data.Models;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Configuration;
 
 namespace KnowledgeTestingSystem.Web.Services;
 
+/// <summary>
+/// Сервис подстановки значений переменных. Выполняет модифицированный C#-код алгоритма
+/// с пользовательскими данными и возвращает результаты выполнения.
+/// </summary>
 public class ValueSubstitutionService : IValueSubstitutionService
 {
     private static readonly string StorageDirectory = Path.Combine(
         Directory.GetCurrentDirectory(), "code_files");
     private readonly IInterpreterService _interpreterService;
     private readonly ILogger<ValueSubstitutionService> _logger;
+    private readonly int _timeoutSeconds;
 
     public ValueSubstitutionService(
         IInterpreterService interpreterService,
-        ILogger<ValueSubstitutionService> logger)
+        ILogger<ValueSubstitutionService> logger,
+        IConfiguration configuration)
     {
         _interpreterService = interpreterService;
         _logger = logger;
+        _timeoutSeconds = configuration.GetValue<int>("Interpreter:TimeoutSeconds", 15);
     }
 
     public async Task<SubstituteValueResult> SubstituteValuesAsync(
@@ -66,9 +75,9 @@ public class ValueSubstitutionService : IValueSubstitutionService
             System.IO.File.WriteAllText(valuesPath, string.Empty);
             System.IO.File.WriteAllText(mismatchesPath, string.Empty);
 
-            // Выполняем модифицированный код с ограничением по времени (15 секунд)
+            // Выполняем модифицированный код с ограничением по времени (настраивается через appsettings.json)
             var executionTask = _interpreterService.ExecuteCodeAsync(modifiedCodePath);
-            var timeoutTask = Task.Delay(TimeSpan.FromSeconds(15));
+            var timeoutTask = Task.Delay(TimeSpan.FromSeconds(_timeoutSeconds));
             var completedTask = await Task.WhenAny(executionTask, timeoutTask);
 
             if (completedTask == timeoutTask)

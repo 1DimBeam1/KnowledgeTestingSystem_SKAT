@@ -2,18 +2,14 @@
 @inject NavigationManager NavigationManager
 @implements IDisposable
 <div class="page @(IsActualTestPageActive ? "full-screen-mode" : "")">
-    @if (!IsActualTestPageActive)
-    {
-        <div class="sidebar">
-            <NavMenu />
-        </div>
-    }
+    <div class="sidebar @(IsActualTestPageActive ? "hidden" : "") @(IsSidebarCollapsed ? "collapsed" : "")">
+        <NavMenu />
+    </div>
 
     <main>
         <article class="content @(IsActualTestPageActive ? "px-0 py-0" : "px-0")">
             @Body
         </article>
-
     </main>
 </div>
 
@@ -25,6 +21,12 @@
 
 @code {
     private bool IsActualTestPageActive = false;
+    private bool IsSidebarCollapsed = false;
+
+    private void ToggleSidebar()
+    {
+        IsSidebarCollapsed = !IsSidebarCollapsed;
+    }
 
     protected override void OnInitialized()
     {
