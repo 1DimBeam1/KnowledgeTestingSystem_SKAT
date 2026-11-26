@@ -494,6 +494,32 @@
         ParseModeFromQueryString();
         showHints = currentTestMode == PreTestPage.TestMode.Training;
 
+        // Issue #15: Check if control test already completed
+        if (currentTestMode == PreTestPage.TestMode.Control && !hasLoadingError)
+        {
+            try
+            {
+                var authState = await AuthStateProvider.GetAuthenticationStateAsync();
+                var userIdClaim = authState.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier);
+                if (userIdClaim != null && int.TryParse(userIdClaim.Value, out int userId))
+                {
+                    var hasExistingGrade = await Db.Grades.AnyAsync(g => g.UserId == userId && g.SessionId == SessionId);
+                    if (hasExistingGrade)
+                    {
+                        hasLoadingError = true;
+                        loadingErrorMessage = "Контрольное тестирование можно пройти только 1 раз. Вы уже имели результат по этой сессии.";
+                        isLoadingInitialData = false;
+                        StateHasChanged();
+                        return;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Ошибка при проверке контрольного тестирования: {ex.Message}");
+            }
+        }
+
         // Загружаем основные данные сессии и заданий, только если они еще не загружены или SessionId изменился
         // Для простоты будем перезагружать, если SessionId изменился (хотя он параметр пути и не должен меняться без перезагрузки компонента)
         // Но если это возможно, нужна более сложная логика отслеживания.
@@ -613,7 +639,7 @@
         {
             var session = await Db.Sessions.FirstOrDefaultAsync(s => s.SessionId == SessionId);
             if (session == null) { loadingErrorMessage = $"Сессия {SessionId} не найдена."; hasLoadingError = true; return; }
-            sessionTitle = $"Тестирование: {(session.SessionType?.ToString() ?? "N/A")} (ID: {SessionId})";
+            sessionTitle = $"Тестирование: {(session.IsControlType && session.IsTrainingType ? "Оба режима" : session.IsControlType ? "Контрольное" : session.IsTrainingType ? "Обучающее" : "N/A")} (ID: {SessionId})";
             sessionTimeLimit = session.Time;
 
             var testIdsInSession = await Db.SessionTests

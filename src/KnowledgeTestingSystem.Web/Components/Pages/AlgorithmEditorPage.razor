@@ -170,51 +170,77 @@
                 
                 <!-- Секция входных переменных -->
                 <div class="algo-section algo-input-section">
-                    <div class="algo-column-header">Входные переменные</div>
-                    <div class="algo-input-variables-list">
-                <div class="algo-input-variables-list">
-                    @foreach (var setup in DefaultInputSetups)
-                    {
-                        <div class="input-setup-item" @key="setup.Id">
-                            <div class="input-setup-header">
-                                <span>Инициализация</span>
-                                <button class="btn-remove-step" 
-                                        title="Удалить" 
-                                        @onclick="() => RemoveDefaultInputSetup(setup.Id)">
-                                    ❌
-                                </button>
-                            </div>
-                            <div class="input-setup-fields">
-                                <div class="input-field">
-                                    <label>Строка кода:</label>
-                                    <input type="number" 
-                                           @bind="setup.LineNumberInCode" 
-                                           min="1" 
-                                           class="mapping-input"
-                                           @bind:event="oninput" />
-                                </div>
-                                <div class="input-field">
-                                    <label>Имя переменной:</label>
-                                    <input type="text" 
-                                           @bind="setup.VariableName" 
-                                           placeholder="arr" 
-                                           class="mapping-input"
-                                           @bind:event="oninput" />
-                                </div>
-                                <div class="input-field">
-                                    <label>Описание (опц.):</label>
-                                    <input type="text" 
-                                           @bind="setup.Description" 
-                                           placeholder="Массив чисел" 
-                                           class="mapping-input"
-                                           @bind:event="oninput" />
-                                </div>
-                            </div>
+                    <div class="algo-column-header">Входные переменные (шаг 0)</div>
+                    <div class="algo-mapping-container">
+                        <div class="algo-mapping-table-wrapper">
+                            <table class="algo-mapping-table">
+                                <thead>
+                                    <tr>
+                                        <th>№ шага</th>
+                                        <th>Строка псевдокода</th>
+                                        <th>Строка кода C#</th>
+                                        <th>Переменные</th>
+                                        <th>Описание</th>
+                                        <th>Сложность</th>
+                                        <th></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var setup in DefaultInputSetups)
+                                    {
+                                        <tr>
+                                            <td><input type="text" value="0" disabled class="mapping-input disabled-input" /></td>
+                                            <td>
+                                                <input type="number" 
+                                                       @bind="setup.PseudoCodeLine" 
+                                                       min="1" 
+                                                       class="mapping-input"
+                                                       @bind:event="oninput" />
+                                            </td>
+                                            <td>
+                                                <input type="number" 
+                                                       @bind="setup.LineNumberInCode" 
+                                                       min="1" 
+                                                       class="mapping-input"
+                                                       @bind:event="oninput" />
+                                            </td>
+                                            <td>
+                                                <input type="text" 
+                                                       @bind="setup.VariableName" 
+                                                       placeholder="arr" 
+                                                       class="mapping-input"
+                                                       @bind:event="oninput" />
+                                            </td>
+                                            <td>
+                                                <input type="text" 
+                                                       @bind="setup.Description" 
+                                                       placeholder="Массив чисел" 
+                                                       class="mapping-input"
+                                                       @bind:event="oninput" />
+                                            </td>
+                                            <td>
+                                                <input type="number" 
+                                                       @bind="setup.Difficult" 
+                                                       min="0" 
+                                                       max="1" 
+                                                       step="0.1" 
+                                                       class="mapping-input"
+                                                       @bind:event="oninput" />
+                                            </td>
+                                            <td>
+                                                <button class="btn-remove-step" 
+                                                        title="Удалить" 
+                                                        @onclick="() => RemoveDefaultInputSetup(setup.Id)">
+                                                    ❌
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
                         </div>
-                    }
-                </div>
-                <button class="algo-btn btn-add-step btn-add-input" @onclick="AddDefaultInputSetup">Добавить переменную</button>
                     </div>
+                    <button class="algo-btn btn-add-step btn-add-input" @onclick="AddDefaultInputSetup">Добавить переменную</button>
                 </div>
             </div>
 
@@ -383,10 +409,10 @@
                 }
             }
 
-            // Загружаем шаги маппинга из псевдокода
+            // Загружаем шаги маппинга из псевдокода (шаг 0 — это входные переменные, фильтруем)
             if (pseudoCodeData?.Steps != null && pseudoCodeData.Steps.Any())
             {
-                foreach (var stepDto in pseudoCodeData.Steps.OrderBy(s => s.StepNumber))
+                foreach (var stepDto in pseudoCodeData.Steps.Where(s => s.StepNumber > 0).OrderBy(s => s.StepNumber))
                 {
                     var stepTrackedVars = apiTrackedVariables
                         .Where(tv => tv.Step == stepDto.StepNumber)

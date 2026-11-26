@@ -2,6 +2,7 @@
 using Microsoft.EntityFrameworkCore;
 using KnowledgeTestingSystem.Web.Data;
 using KnowledgeTestingSystem.Web.Data.Models;
+using KnowledgeTestingSystem.Web.Services;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -19,12 +20,17 @@ namespace InterpretatorService.Controllers;
 public class TestManagementController : ControllerBase
 {
     private readonly KnowledgeTestingDbContext _context;
+    private readonly IReferenceValueService _referenceValueService;
     private readonly ILogger<TestManagementController> _logger;
     private const string StorageDirectory = "/code_files";
 
-    public TestManagementController(KnowledgeTestingDbContext context, ILogger<TestManagementController> logger)
+    public TestManagementController(
+        KnowledgeTestingDbContext context,
+        IReferenceValueService referenceValueService,
+        ILogger<TestManagementController> logger)
     {
         _context = context;
+        _referenceValueService = referenceValueService;
         _logger = logger;
     }
 
@@ -444,6 +450,39 @@ public class TestManagementController : ControllerBase
 
         await _context.SaveChangesAsync();
         return Ok();
+    }
+
+    /// <summary>
+    /// Принудительно вычисляет и сохраняет эталонные значения для теста.
+    /// Может быть вызван для пересчёта при изменении алгоритма.
+    /// </summary>
+    [HttpPost("compute-reference-values/{testId}")]
+    public async Task<IActionResult> ComputeReferenceValues(int testId)
+    {
+        try
+        {
+            var test = await _context.Tests.FirstOrDefaultAsync(t => t.TestId == testId);
+            if (test == null)
+            {
+                _logger.LogWarning($"Test not found: testId={testId}");
+                return NotFound($"Test not found: testId={testId}");
+            }
+
+            await _referenceValueService.ComputeAndSaveReferenceValuesAsync(test.AlgoId, testId);
+            
+            _logger.LogInformation($"Эталонные значения пересчитаны для testId={testId}");
+            return Ok(new { Message = $"Эталонные значения успешно вычислены для testId={testId}" });
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger.LogError($"Ошибка вычисления эталонных значений для testId={testId}: {ex.Message}");
+            return BadRequest(new { Error = ex.Message });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError($"Ошибка при вычислении эталонных значений для testId={testId}: {ex.Message}");
+            return StatusCode(500, $"Internal server error: {ex.Message}");
+        }
     }
 
 }

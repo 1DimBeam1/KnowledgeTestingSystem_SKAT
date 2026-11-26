@@ -7,7 +7,8 @@ public partial class Session
     public DateTime DateStart { get; set; }
     public DateTime DateFinish { get; set; }
     public TimeSpan Time { get; set; }
-    public SessionType? SessionType { get; set; }
+    public bool IsControlType { get; set; } = true;
+    public bool IsTrainingType { get; set; } = false;
 
     public virtual ICollection<Grade> Grades { get; set; } = new List<Grade>();
     public virtual ICollection<SessionTest> SessionTests { get; set; } = new List<SessionTest>();

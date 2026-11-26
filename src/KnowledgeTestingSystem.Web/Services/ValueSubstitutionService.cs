@@ -1,8 +1,8 @@
 using InterpretatorService.Interfaces;
-using InterpretatorService.Interfaces;
 using KnowledgeTestingSystem.Web.Data.Models;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Configuration;
+using System.Text.Json;
 
 namespace KnowledgeTestingSystem.Web.Services;
 
@@ -12,8 +12,7 @@ namespace KnowledgeTestingSystem.Web.Services;
 /// </summary>
 public class ValueSubstitutionService : IValueSubstitutionService
 {
-    private static readonly string StorageDirectory = Path.Combine(
-        Directory.GetCurrentDirectory(), "code_files");
+    private readonly string _storageDirectory;
     private readonly IInterpreterService _interpreterService;
     private readonly ILogger<ValueSubstitutionService> _logger;
     private readonly int _timeoutSeconds;
@@ -25,6 +24,8 @@ public class ValueSubstitutionService : IValueSubstitutionService
     {
         _interpreterService = interpreterService;
         _logger = logger;
+        var storageSubdir = configuration.GetValue<string>("Storage:Directory") ?? "code_files";
+        _storageDirectory = Path.Combine(Directory.GetCurrentDirectory(), storageSubdir);
         _timeoutSeconds = configuration.GetValue<int>("Interpreter:TimeoutSeconds", 15);
     }
 
@@ -38,14 +39,12 @@ public class ValueSubstitutionService : IValueSubstitutionService
         try
         {
             // Создаем директорию если не существует
-            if (!System.IO.Directory.Exists(StorageDirectory))
-                System.IO.Directory.CreateDirectory(StorageDirectory);
+            if (!System.IO.Directory.Exists(_storageDirectory))
+                System.IO.Directory.CreateDirectory(_storageDirectory);
 
             // Формируем пути к файлам
-            string userDataPath = Path.Combine(StorageDirectory, $"{codeId}_{testId}_userdata.txt");
-            string valuesPath = Path.Combine(StorageDirectory, $"{codeId}_{testId}values.txt");
-            string mismatchesPath = Path.Combine(StorageDirectory, $"{codeId}_{testId}mismatches.txt");
-            string modifiedCodePath = Path.Combine(StorageDirectory, $"test{codeId}_{testId}modified.cs");
+            string userDataPath = Path.Combine(_storageDirectory, $"{codeId}_{testId}_userdata.txt");
+            string modifiedCodePath = Path.Combine(_storageDirectory, $"test{codeId}_{testId}.cs");
 
             // Проверяем существование модифицированного файла
             if (!System.IO.File.Exists(modifiedCodePath))
@@ -57,23 +56,14 @@ public class ValueSubstitutionService : IValueSubstitutionService
                 return result;
             }
 
-            // Проверяем входные данные
-            if (userData == null || !userData.Any())
+            // Сохраняем пользовательские данные в TXT-файл (tracker читает TXT: step trackerId varName value)
+            // Для пустого userData (получение эталонных значений программы) файл не создаём
+            if (userData != null && userData.Any())
             {
-                var error = "User data is empty.";
-                _logger.LogWarning(error);
-                result.IsSuccessful = false;
-                result.ErrorOutput = error;
-                return result;
+                var lines = userData
+                    .Select(u => $"{u.Sequence} {u.LineNumber} {u.VariableName} {u.VariableValue}");
+                await System.IO.File.WriteAllTextAsync(userDataPath, string.Join("\n", lines));
             }
-
-            // Сохраняем пользовательские данные в файл
-            var lines = userData.Select(u => $"{u.Sequence} {u.LineNumber} {u.VariableName} {u.VariableValue}");
-            await System.IO.File.WriteAllLinesAsync(userDataPath, lines);
-
-            // Создаём/очищаем файлы values.txt и mismatches.txt
-            System.IO.File.WriteAllText(valuesPath, string.Empty);
-            System.IO.File.WriteAllText(mismatchesPath, string.Empty);
 
             // Выполняем модифицированный код с ограничением по времени (настраивается через appsettings.json)
             var executionTask = _interpreterService.ExecuteCodeAsync(modifiedCodePath);
@@ -101,59 +91,59 @@ public class ValueSubstitutionService : IValueSubstitutionService
                 return result;
             }
 
-            // Читаем values.txt
+            // Парсим values и mismatches из StandardOutput (in-memory)
             var values = new List<SubstitutedVariableValue>();
+            var mismatches = new List<Mismatch>();
             var programSteps = new List<int>();
 
-            if (System.IO.File.Exists(valuesPath))
+            if (!string.IsNullOrEmpty(executionResult.StandardOutput))
             {
-                string[] valueLines = await System.IO.File.ReadAllLinesAsync(valuesPath);
-                foreach (var line in valueLines)
+                var outputLines = executionResult.StandardOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                foreach (var line in outputLines)
                 {
-                    var parts = line.Split("//", StringSplitOptions.None);
-                    if (parts.Length >= 6 &&
-                        int.TryParse(parts[0], out int step) &&
-                        int.TryParse(parts[4], out int rank) &&
-                        int.TryParse(parts[1], out int trackerHitId))
+                    if (line.StartsWith("MISMATCH://"))
                     {
-                        values.Add(new SubstitutedVariableValue
+                        // Mismatch line: MISMATCH://step//trackerId//varName//expected//actual
+                        var mismatchContent = line.Substring("MISMATCH://".Length);
+                        var parts = mismatchContent.Split("//", StringSplitOptions.None);
+                        if (parts.Length >= 5 &&
+                            int.TryParse(parts[0], out int step) &&
+                            int.TryParse(parts[1], out int lineNumber) &&
+                            int.TryParse(parts[2], out int trackerNumber))
                         {
-                            Step = step,
-                            TrackerHitId = trackerHitId,
-                            VariableName = parts[2],
-                            Type = parts[3],
-                            Rank = rank,
-                            Value = parts[5]
-                        });
-                        programSteps.Add(step);
+                            mismatches.Add(new Mismatch
+                            {
+                                Step = step,
+                                LineNumber = lineNumber,
+                                Expected = parts.Length >= 6 ? parts[4] : (parts.Length >= 5 ? parts[3] : string.Empty),
+                                Actual = parts.Length >= 6 ? parts[5] : (parts.Length >= 5 ? parts[4] : string.Empty)
+                            });
+                        }
+                    }
+                    else
+                    {
+                        // Value line: step//trackerId//varName//type//rank//value
+                        var parts = line.Split("//", StringSplitOptions.None);
+                        if (parts.Length >= 6 &&
+                            int.TryParse(parts[0], out int step) &&
+                            int.TryParse(parts[4], out int rank) &&
+                            int.TryParse(parts[1], out int trackerHitId))
+                        {
+                            values.Add(new SubstitutedVariableValue
+                            {
+                                Step = step,
+                                TrackerHitId = trackerHitId,
+                                VariableName = parts[2],
+                                Type = parts[3],
+                                Rank = rank,
+                                Value = parts[5]
+                            });
+                            programSteps.Add(step);
+                        }
                     }
                 }
             }
             programSteps = programSteps.Distinct().ToList();
-
-            // Читаем mismatches.txt
-            var mismatches = new List<Mismatch>();
-            if (System.IO.File.Exists(mismatchesPath))
-            {
-                string[] mismatchLines = await System.IO.File.ReadAllLinesAsync(mismatchesPath);
-                foreach (var line in mismatchLines)
-                {
-                    var parts = line.Split("//", StringSplitOptions.None);
-                    if (parts.Length >= 5 &&
-                        int.TryParse(parts[0], out int step) &&
-                        int.TryParse(parts[1], out int lineNumber) &&
-                        int.TryParse(parts[2], out int trackerNumber))
-                    {
-                    mismatches.Add(new Mismatch
-                    {
-                        Step = step,
-                        LineNumber = lineNumber,
-                        Expected = parts.Length >= 6 ? parts[4] : (parts.Length >= 5 ? parts[3] : string.Empty),
-                        Actual = parts.Length >= 6 ? parts[5] : (parts.Length >= 5 ? parts[4] : string.Empty)
-                    });
-                    }
-                }
-            }
 
             // Анализируем шаги
             var userSteps = userData.Select(u => u.Sequence).Distinct().OrderBy(s => s).ToList();

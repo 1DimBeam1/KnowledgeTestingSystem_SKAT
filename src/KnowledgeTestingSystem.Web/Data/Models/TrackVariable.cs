@@ -1,5 +1,6 @@
 namespace KnowledgeTestingSystem.Web.Data.Models;
 
+[Obsolete("Legacy model, use TrackedVariable instead. This model is not used in the codebase.")]
 public partial class TrackVariable
 {
     public int Sequence { get; set; }

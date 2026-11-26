@@ -8,6 +8,7 @@ using KnowledgeTestingSystem.Web.Data.Models;
 using Microsoft.EntityFrameworkCore;
 using InterpretatorService.Services;
 using InterpretatorService.Interfaces;
+using Serilog;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -37,6 +38,7 @@ builder.Services.AddScoped<IEvaluationEngine, EvaluationEngine>();
 builder.Services.AddScoped<IInterpreterService, InterpreterService>();
 builder.Services.AddScoped<AlgorithmApiService>();
 builder.Services.AddScoped<IValueSubstitutionService, ValueSubstitutionService>();
+builder.Services.AddScoped<IReferenceValueService, ReferenceValueService>();
 
 // === JSON Serialization (NewtonsoftJson for MarkSubsystem) ===
 builder.Services.AddControllersWithViews()
@@ -67,10 +69,30 @@ builder.Services.AddSwaggerGen(c =>
     });
 });
 
+// === Serilog for file logging ===
+Log.Logger = new LoggerConfiguration()
+    .MinimumLevel.Debug()
+    .MinimumLevel.Override("Microsoft", Serilog.Events.LogEventLevel.Information)
+    .MinimumLevel.Override("Microsoft.EntityFrameworkCore", Serilog.Events.LogEventLevel.Warning)
+    .Enrich.FromLogContext()
+    .Enrich.WithProperty("Application", "KnowledgeTestingSystem")
+    .WriteTo.Console()
+    .WriteTo.File(
+        "logs/app-.txt",
+        rollingInterval: RollingInterval.Day,
+        outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {Message:lj}{NewLine}{Exception}",
+        retainedFileCountLimit: 30, // Хранить 30 дней
+        fileSizeLimitBytes: 10_000_000, // 10MB
+        rollOnFileSizeLimit: true)
+    .CreateLogger();
+
+builder.Host.UseSerilog();
+
 var app = builder.Build();
 
-// Создаем директорию для файлов кода при запуске
-var codeFilesDir = Path.Combine(Directory.GetCurrentDirectory(), "code_files");
+// Создаем директорию для файлов кода при запуске (из конфигурации)
+var storageSubdir = builder.Configuration.GetValue<string>("Storage:Directory") ?? "code_files";
+var codeFilesDir = Path.Combine(Directory.GetCurrentDirectory(), storageSubdir);
 if (!System.IO.Directory.Exists(codeFilesDir))
     System.IO.Directory.CreateDirectory(codeFilesDir);
 

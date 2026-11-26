@@ -418,7 +418,8 @@
                 DateFinish = DateTime.SpecifyKind(sessionCreationModel.EndDate.Value, DateTimeKind.Local).ToUniversalTime(),
 
                 Time = new TimeSpan(sessionCreationModel.DurationHours ?? 0, sessionCreationModel.DurationMinutes ?? 0, sessionCreationModel.DurationSeconds ?? 0),
-                SessionType = sessionTypeString.Contains("Контрольная") ? SessionType.Exam : SessionType.Practice,
+                IsControlType = sessionCreationModel.IsControlType,
+                IsTrainingType = sessionCreationModel.IsTrainingType,
 
             // Инициализируем коллекции, чтобы избежать NullReferenceException при добавлении
                 SessionTests = new List<Data.Models.SessionTest>(),

@@ -21,6 +21,7 @@ public partial class KnowledgeTestingDbContext : DbContext
     public virtual DbSet<TestInputData> TestInputData { get; set; }
     public virtual DbSet<TrackedVariable> TrackedVariables { get; set; }
     public virtual DbSet<TestStepResponse> TestStepResponses { get; set; }
+    public virtual DbSet<ReferenceValue> ReferenceValues { get; set; }
 
     // === User entities (из users) ===
     public virtual DbSet<User> Users { get; set; }
@@ -174,7 +175,8 @@ public partial class KnowledgeTestingDbContext : DbContext
             entity.Property(e => e.DateFinish).HasColumnName("date_finish");
             entity.Property(e => e.DateStart).HasColumnName("date_start");
             entity.Property(e => e.Difficult).HasColumnName("difficult");
-            entity.Property(e => e.SessionType).HasColumnName("session_type");
+            entity.Property(e => e.IsControlType).HasColumnName("is_control_type").HasDefaultValue(true);
+            entity.Property(e => e.IsTrainingType).HasColumnName("is_training_type").HasDefaultValue(false);
             entity.Property(e => e.Time).HasColumnName("time");
 
             entity.HasMany(d => d.Groups).WithMany(p => p.Sessions)
@@ -265,15 +267,20 @@ public partial class KnowledgeTestingDbContext : DbContext
         {
             entity.ToTable("variables_solutions_by_users");
             entity.HasKey(e => e.Id);
-            entity.HasIndex(e => new { e.UserStep, e.UserLineNumber, e.OrderNumber, e.TestId, e.VarName }).IsUnique();
+            entity.HasIndex(e => new { e.SessionId, e.UserId, e.UserStep, e.UserLineNumber, e.OrderNumber, e.TestId, e.VarName }).IsUnique();
 
             entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.SessionId).HasColumnName("session_id");
+            entity.Property(e => e.UserId).HasColumnName("user_id");
             entity.Property(e => e.UserStep).HasColumnName("user_step");
             entity.Property(e => e.UserLineNumber).HasColumnName("user_line_number");
             entity.Property(e => e.OrderNumber).HasColumnName("order_number");
             entity.Property(e => e.TestId).HasColumnName("test_id");
             entity.Property(e => e.VarName).HasColumnName("var_name");
             entity.Property(e => e.VarValue).HasColumnName("var_value");
+
+            entity.HasOne(d => d.Session).WithMany().HasForeignKey(d => d.SessionId);
+            entity.HasOne(d => d.User).WithMany().HasForeignKey(d => d.UserId);
         });
 
         // VariablesSolutionsByProgram
@@ -281,15 +288,18 @@ public partial class KnowledgeTestingDbContext : DbContext
         {
             entity.ToTable("variables_solutions_by_programs");
             entity.HasKey(e => e.Id);
-            entity.HasIndex(e => new { e.ProgramStep, e.ProgramLineNumber, e.OrderNumber, e.TestId, e.VarName }).IsUnique();
+            entity.HasIndex(e => new { e.SessionId, e.ProgramStep, e.ProgramLineNumber, e.OrderNumber, e.TestId, e.VarName }).IsUnique();
 
             entity.Property(e => e.Id).HasColumnName("id");
+            entity.Property(e => e.SessionId).HasColumnName("session_id");
             entity.Property(e => e.ProgramStep).HasColumnName("program_step");
             entity.Property(e => e.ProgramLineNumber).HasColumnName("program_line_number");
             entity.Property(e => e.OrderNumber).HasColumnName("order_number");
             entity.Property(e => e.TestId).HasColumnName("test_id");
             entity.Property(e => e.VarName).HasColumnName("var_name");
             entity.Property(e => e.VarValue).HasColumnName("var_value");
+
+            entity.HasOne(d => d.Session).WithMany().HasForeignKey(d => d.SessionId);
         });
 
         // UserTestAbility

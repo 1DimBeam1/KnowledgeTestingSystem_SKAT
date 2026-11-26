@@ -1,6 +1,7 @@
 namespace KnowledgeTestingSystem.Web.Data.Models;
 
 public enum UserRole { Student, Teacher, Administrator }
+[System.Obsolete("Use Session.IsControlType / IsTrainingType instead.")]
 public enum SessionType { Exam, Practice }
 
 public partial class User

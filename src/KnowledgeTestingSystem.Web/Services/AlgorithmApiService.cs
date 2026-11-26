@@ -32,11 +32,14 @@ namespace KnowledgeTestingSystem.Web.Services
     public class InputValueSetupViewModel
     {
         public Guid Id { get; set; } = Guid.NewGuid(); // Для @key
+        public int PseudoCodeLine { get; set; } = 1; // Строка в псевдокоде
         [Range(1, int.MaxValue, ErrorMessage = "Номер строки должен быть > 0")]
         public int LineNumberInCode { get; set; } = 1;
         [Required(ErrorMessage = "Укажите имя переменной")]
         public string VariableName { get; set; } = ""; // Теперь одна переменная на строку для простоты UI
         public string? Description { get; set; } // Опциональное описание
+        [Range(0, 1, ErrorMessage = "Сложность должна быть от 0 до 1")]
+        public float Difficult { get; set; } = 0.5f;
     }
 
     // DTO для ответа от /api/code/list
@@ -234,6 +237,7 @@ namespace KnowledgeTestingSystem.Web.Services
     {
         private readonly KnowledgeTestingDbContext _context;
         private readonly IInterpreterService _interpreterService;
+        private readonly IReferenceValueService _referenceValueService;
         private readonly ILogger<AlgorithmApiService> _logger;
 
         private static readonly string StorageDirectory = Path.Combine(
@@ -242,10 +246,12 @@ namespace KnowledgeTestingSystem.Web.Services
         public AlgorithmApiService(
             KnowledgeTestingDbContext context,
             IInterpreterService interpreterService,
+            IReferenceValueService referenceValueService,
             ILogger<AlgorithmApiService> logger)
         {
             _context = context;
             _interpreterService = interpreterService;
+            _referenceValueService = referenceValueService;
             _logger = logger;
         }
 
@@ -991,6 +997,18 @@ namespace KnowledgeTestingSystem.Web.Services
                     await _context.SaveChangesAsync();
                 }
 
+                // Вычисляем и сохраняем эталонные значения
+                try
+                {
+                    await _referenceValueService.ComputeAndSaveReferenceValuesAsync(test.AlgoId, testId);
+                    _logger.LogInformation("Эталонные значения вычислены и сохранены для testId={TestId}", testId);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Ошибка вычисления эталонных значений для testId={TestId}", testId);
+                    // Не останавливаем создание теста, но логируем ошибку
+                }
+
                 _logger.LogInformation($"Created test {testId} for algoId {test.AlgoId}");
                 return new TestDto
                 {
@@ -1288,6 +1306,19 @@ namespace KnowledgeTestingSystem.Web.Services
                             if (System.IO.File.Exists(file)) System.IO.File.Delete(file);
 
                         _logger.LogInformation($"Created test {testId} for algoId {algoId}");
+
+                        // Вычисляем и сохраняем эталонные значения
+                        try
+                        {
+                            await _referenceValueService.ComputeAndSaveReferenceValuesAsync(algoId, testId);
+                            _logger.LogInformation("Эталонные значения вычислены и сохранены для testId={TestId}", testId);
+                        }
+                        catch (Exception ex)
+                        {
+                            _logger.LogError(ex, "Ошибка вычисления эталонных значений для testId={TestId}", testId);
+                            // Не останавливаем создание теста, но логируем ошибку
+                        }
+
                         return (int?)testId;
                     }
                     catch
@@ -1341,51 +1372,215 @@ namespace KnowledgeTestingSystem.Web.Services
         {
             try
             {
-                // Проверяем существование теста и алгоритма
-                var test = await _context.Tests.FindAsync(testId);
-                if (test == null)
+                // Формируем пути к файлам
+                var sourceFilePath = Path.Combine(StorageDirectory, $"test{codeId}_{testId}.cs");
+                var modifiedFilePath = Path.Combine(StorageDirectory, $"test{codeId}_{testId}modified.cs");
+
+                // Проверяем отсутствие модифицированного файла
+                if (System.IO.File.Exists(modifiedFilePath))
                 {
-                    _logger.LogWarning($"Test not found for ModifyTestAsync: {testId}");
+                    _logger.LogWarning($"Modified file already exists: {modifiedFilePath}");
+                    return true; // Уже создан, ничего не делаем
+                }
+
+                // Проверяем существование исходного файла
+                if (!System.IO.File.Exists(sourceFilePath))
+                {
+                    var error = $"Source file not found: {sourceFilePath}";
+                    _logger.LogError(error);
                     return false;
                 }
 
-                var algorithm = await _context.Algorithms.FindAsync(codeId);
-                if (algorithm == null)
+                // Читаем исходный код
+                var sourceLines = await System.IO.File.ReadAllLinesAsync(sourceFilePath);
+                _logger.LogInformation($"Read source file: {sourceFilePath}, lines: {sourceLines.Length}");
+
+                // Читаем трекеры из TrackedVariables (Step > 0, т.е. не входные данные)
+                var trackers = await _context.TrackedVariables
+                    .Where(t => t.AlgoId == codeId && t.AlgoStep > 0)
+                    .GroupBy(t => t.LineNumber)
+                    .Select(g => new
+                    {
+                        LineNumber = g.Key,
+                        Variables = g.Select(v => v.VarName).ToArray()
+                    })
+                    .ToListAsync();
+
+                var trackerList = trackers.Select(t => (t.LineNumber, t.Variables)).ToList();
+                if (!trackerList.Any())
                 {
-                    _logger.LogWarning($"Algorithm not found for ModifyTestAsync: {codeId}");
+                    var error = $"No trackers found for algoId={codeId} with Step > 0";
+                    _logger.LogWarning(error);
                     return false;
                 }
+                _logger.LogInformation($"Read {trackerList.Count} tracker groups from TrackedVariables");
 
-                // Проверяем существование модифицированного файла
-                var modifiedCodePath = Path.Combine(StorageDirectory, $"test{codeId}_{testId}modified.cs");
-                if (!System.IO.File.Exists(modifiedCodePath))
-                {
-                    _logger.LogWarning($"Modified code file not found: {modifiedCodePath}");
-                    return false;
-                }
+                // Сортируем трекеры по номеру строки
+                trackerList.Sort((a, b) => a.LineNumber.CompareTo(b.LineNumber));
 
-                // Выполняем модифицированный код
-                var codeModel = await _interpreterService.ExecuteCodeAsync(modifiedCodePath);
-                
-                if (!codeModel.IsSuccessful)
-                {
-                    _logger.LogWarning($"ModifyTestAsync execution failed for test {testId}: {codeModel.ErrorOutput}");
-                    return false;
-                }
+                // Собираем необходимые using директивы
+        var requiredUsings = new HashSet<string>
+        {
+            "using System;",
+            "using System.IO;",
+            "using System.Collections.Generic;",
+            "using System.Linq;"
+        };
+                var existingUsings = sourceLines
+                    .TakeWhile(line => line.Trim().StartsWith("using "))
+                    .Select(line => line.Trim())
+                    .ToHashSet();
+                var newUsings = requiredUsings.Except(existingUsings).ToList();
 
-                _logger.LogInformation($"Successfully modified test {testId} for codeId {codeId}");
-                return true;
-            }
-            catch (Exception ex)
+        // Находим начало тела метода Main
+        int mainBodyStartLine = -1;
+        bool foundMainSignature = false;
+        for (int i = 0; i < sourceLines.Length; i++)
+        {
+            string line = sourceLines[i].Trim();
+            if (!foundMainSignature && line.Contains("static void Main"))
             {
-                _logger.LogError(ex, "Error in ModifyTestAsync for codeId {CodeId}, testId {TestId}", codeId, testId);
-                return false;
+                foundMainSignature = true;
+            }
+            if (foundMainSignature && line.Contains("{"))
+            {
+                mainBodyStartLine = i + 1;
+                break;
             }
         }
 
-        // Добавьте сюда другие методы для взаимодействия с вашим API по мере необходимости
-        // Например, для загрузки алгоритма, получения картинки и т.д.
-        //}
+        if (mainBodyStartLine == -1)
+        {
+            var error = "Could not find Main method body.";
+            _logger.LogError(error);
+            return false;
+        }
+
+        _logger.LogInformation($"Found Main body start at line: {mainBodyStartLine}");
+
+        // Парсим объявления переменных для определения типов
+        var variableTypes = ParseVariableTypes(sourceLines);
+        _logger.LogInformation($"Parsed variable types: {string.Join(", ", variableTypes.Keys)}");
+
+        // Создаём новый список строк
+        var modifiedLines = new List<string>();
+        bool[] trackerInserted = new bool[trackerList.Count];
+
+        // Добавляем новые using директивы
+        modifiedLines.AddRange(newUsings);
+        if (newUsings.Any() && existingUsings.Any())
+            modifiedLines.Add("");
+        modifiedLines.AddRange(sourceLines.TakeWhile(line => line.Trim().StartsWith("using ")));
+        
+        int stepCounter = 0;
+
+        // Обрабатываем строки исходного кода
+        for (int currentLine = 0; currentLine < sourceLines.Length; currentLine++)
+        {
+            // Пропускаем уже добавленные using
+            if (sourceLines[currentLine].Trim().StartsWith("using "))
+                continue;
+
+            // Вставляем Initialize после начала тела Main
+            if (currentLine == mainBodyStartLine - 1)
+            {
+                modifiedLines.Add(sourceLines[currentLine]); // Добавляем строку с {
+                var userDataPath = Path.Combine(StorageDirectory, $"{codeId}_{testId}_userdata.txt");
+                var escapedPath = userDataPath.Replace("\\", "\\\\");
+                modifiedLines.Add($"    TestVariableTracker.Initialize(\"{codeId}_{testId}\", @\"{escapedPath}\");");
+                continue;
+            }
+
+            // Добавляем текущую строку
+            modifiedLines.Add(sourceLines[currentLine]);
+
+            // Проверяем, нужно ли вставить трекер после текущей строки
+            for (int i = 0; i < trackerList.Count; i++)
+            {
+                if (trackerInserted[i]) continue;
+
+                var (lineNumber, variables) = trackerList[i];
+                int sourceLineNumber = currentLine + 1; // Номер строки в исходном файле (1-based)
+                if (sourceLineNumber == lineNumber)
+                {
+                    stepCounter++;
+                    string trackerVar = $"updates_{lineNumber}_{i}";
+                    string trackerCall = $"    var {trackerVar} = TestVariableTracker.TrackVariables({lineNumber}, {stepCounter}, {string.Join(", ", variables.Select(v => $"(\"{v}\", {v})"))});";
+                    modifiedLines.Add(trackerCall);
+                    foreach (string variable in variables)
+                    {
+                        string typeCast = DetermineTypeCast(variable, variableTypes);
+                        modifiedLines.Add($"    if ({trackerVar}.ContainsKey(\"{variable}\")) {variable} = {typeCast}{trackerVar}[\"{variable}\"];");
+                    }
+                    trackerInserted[i] = true;
+                    _logger.LogInformation($"Inserted tracker for line {lineNumber}, variables: {string.Join(", ", variables)}");
+                }
+            }
+        }
+
+        // Добавляем класс TestVariableTracker
+        modifiedLines.Add("");
+        modifiedLines.Add(TestVariableTracker.GetTrackerMethodCode($"{codeId}_{testId}"));
+        _logger.LogInformation($"Added TestVariableTracker class code");
+
+        // Записываем в модифицированный файл
+        await System.IO.File.WriteAllLinesAsync(modifiedFilePath, modifiedLines);
+        _logger.LogInformation($"Created modified file: {modifiedFilePath}, lines: {modifiedLines.Count}");
+
+        return true;
+    }
+    catch (Exception ex)
+    {
+        _logger.LogError(ex, "Error in ModifyTestAsync for codeId {CodeId}, testId {TestId}", codeId, testId);
+        return false;
+    }
+}
+
+private Dictionary<string, string> ParseVariableTypes(string[] codeLines)
+{
+    var typeMap = new Dictionary<string, string>();
+    for (int i = 0; i < codeLines.Length; i++)
+    {
+        var line = codeLines[i].Trim();
+        if (line.Contains("=") && !line.StartsWith("//"))
+        {
+            var parts = line.Split('=', StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length > 0)
+            {
+                var decl = parts[0].Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (decl.Length >= 2)
+                {
+                    var type = decl[0];
+                    var name = decl[1].TrimEnd(';');
+                    typeMap[name] = type;
+                }
+            }
+        }
+    }
+    return typeMap;
+}
+
+private string DetermineTypeCast(string variableName, Dictionary<string, string> variableTypes)
+{
+    if (!variableTypes.TryGetValue(variableName, out var type))
+        return "";
+
+    if (type.EndsWith("[]"))
+        return $"({type})";
+    if (type.EndsWith("[,]"))
+        return $"({type})";
+    
+    // Скалярные типы
+    return type switch
+    {
+        "int" => "(int)",
+        "float" => "(float)",
+        "double" => "(double)",
+        "char" => "(char)",
+        "string" => "(string)",
+        _ => ""
+    };
+        }
 
         public async Task<string?> GetAlgorithmPictureUrlAsync(int algoId)
         {

@@ -58,7 +58,8 @@ namespace KnowledgeTestingSystem.Web.Services
                                     .Select(s => new
                                     {
                                         s.SessionId,
-                                        s.SessionType,
+                                        s.IsControlType,
+                                        s.IsTrainingType,
                                         s.DateStart,
                                         SessionStatus = DetermineSessionStatus(s)
                                     })
@@ -67,7 +68,7 @@ namespace KnowledgeTestingSystem.Web.Services
             var sessions = sessionsRaw.Select(s => new TestSessionView
             {
                 Id = s.SessionId,
-                Name = $"{s.SessionType?.ToString() ?? "Сессия"} от {s.DateStart:dd.MM.yyyy}",
+                Name = $"{(s.IsControlType && s.IsTrainingType ? "Оба режима" : s.IsControlType ? "Контрольное" : s.IsTrainingType ? "Обучающее" : "Сессия")} от {s.DateStart:dd.MM.yyyy}",
                 Status = s.SessionStatus
             }).ToList();
             return sessions;

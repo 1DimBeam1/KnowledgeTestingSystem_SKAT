@@ -91,6 +91,37 @@
             </div>
         </div>
 
+        <!-- Модальное окно выбора режима (если оба режима доступны) -->
+        @if (ShowModeSelector)
+        {
+            <div class="modal-overlay" @onclick="@(() => ShowModeSelector = false)">
+                <div class="modal-content" @onclick:stopPropagation="true">
+                    <h4>Выберите формат тестирования</h4>
+                    <div class="ptp-radio-option">
+                        <label for="controlMode" class="ptp-custom-radio-label">
+                            <input type="radio" id="controlMode" name="testModeSelector"
+                                   checked="@(SelectedTestMode == TestMode.Control)"
+                                   @onchange="@(() => { SelectedTestMode = TestMode.Control; })" />
+                            <span class="ptp-custom-radio-outer"><span class="ptp-custom-radio-inner"></span></span>
+                            Контрольное (1 попытка)
+                        </label>
+                    </div>
+                    <div class="ptp-radio-option">
+                        <label for="trainingMode" class="ptp-custom-radio-label">
+                            <input type="radio" id="trainingMode" name="testModeSelector"
+                                   checked="@(SelectedTestMode == TestMode.Training)"
+                                   @onchange="@(() => { SelectedTestMode = TestMode.Training; })" />
+                            <span class="ptp-custom-radio-outer"><span class="ptp-custom-radio-inner"></span></span>
+                            Обучающее (неограниченно)
+                        </label>
+                    </div>
+                    <div class="modal-actions">
+                        <button class="modal-btn btn-primary" @onclick="@(() => ShowModeSelector = false)">Начать</button>
+                    </div>
+                </div>
+            </div>
+        }
+
         <div class="ptp-footer-action">
             <button class="ptp-button ptp-button-back" @onclick="GoBack">Назад</button>
             <button class="ptp-button ptp-button-start" @onclick="StartActualTest"
@@ -126,6 +157,7 @@
     private List<TestMode> availableTestModes = new List<TestMode>();
     private bool canSelectTrainingMode => availableTestModes.Contains(TestMode.Training);
     private bool canSelectControlMode => availableTestModes.Contains(TestMode.Control);
+    private bool ShowModeSelector { get; set; } = false;
 
     protected override async Task OnInitializedAsync()
     {
@@ -150,7 +182,7 @@
                 return;
             }
 
-            SessionDisplayName = $"Сессия тестирования: {(session.SessionType?.ToString() ?? "N/A")} (ID: {session.SessionId})"; // Пример имени
+            SessionDisplayName = $"Сессия тестирования: {(session.IsControlType && session.IsTrainingType ? "Оба режима" : session.IsControlType ? "Контрольное" : session.IsTrainingType ? "Обучающее" : "Неизвестно")} (ID: {session.SessionId})";
 
             // Форматируем время. Предположим, у Session есть свойство TimeLimit в секундах или TimeSpan
             // Если у вас TimeLimit - это строка типа "01:30:00", то просто присваиваем
@@ -159,30 +191,30 @@
             FormattedTimeLimit = $"{timeSpan.Hours:D2}:{timeSpan.Minutes:D2}:{timeSpan.Seconds:D2}";
 
             availableTestModes.Clear();
-            if (session.SessionType.HasValue)
-            {
-                var st = session.SessionType.Value.ToString();
-                if (st.Contains("Обучающая", StringComparison.OrdinalIgnoreCase) || st.Contains("Practice", StringComparison.OrdinalIgnoreCase))
-                {
-                    availableTestModes.Add(TestMode.Training);
-                }
-                if (st.Contains("Контрольная", StringComparison.OrdinalIgnoreCase) || st.Contains("Exam", StringComparison.OrdinalIgnoreCase))
-                {
-                    availableTestModes.Add(TestMode.Control);
-                }
-            }
+            if (session.IsTrainingType)
+                availableTestModes.Add(TestMode.Training);
+            if (session.IsControlType)
+                availableTestModes.Add(TestMode.Control);
 
             // Устанавливаем режим по умолчанию в первый доступный
-            if (availableTestModes.Any())
+            if (availableTestModes.Count == 1)
             {
-                SelectedTestMode = availableTestModes.First(); // Например, Control будет первым, если он есть
+                // Только один режим — выбираем автоматически
+                SelectedTestMode = availableTestModes[0];
+                ShowModeSelector = false;
+            }
+            else if (availableTestModes.Count > 1)
+            {
+                // Оба режима — показываем модальное окно выбора
+                ShowModeSelector = true;
+                SelectedTestMode = TestMode.Control; // По умолчанию
             }
             else
             {
                 // Если по какой-то причине ни один режим не определен,
-                // можно установить дефолтный или показать ошибку
-                SelectedTestMode = TestMode.Control; // Запасной вариант
-                Console.WriteLine($"Предупреждение: для сессии {SessionId} не удалось определить доступные режимы. Установлен режим по умолчанию.");
+                SelectedTestMode = TestMode.Control;
+                ShowModeSelector = false;
+                Console.WriteLine($"Предупреждение: для сессии {SessionId} не удалось определить доступные режимы.");
             }
 
             // 2. Загружаем ID тестов, связанных с этой сессией, из Db

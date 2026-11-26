@@ -76,7 +76,11 @@ public static class VariableTracker
             }
         }
 
-        System.IO.File.AppendAllLines(Path.Combine(""/app/code_files/"", $""{_codeId}values.txt""), lines);
+        // Выводим в stdout для ValueSubstitutionService
+        foreach (var line in lines)
+        {
+            Console.WriteLine(line);
+        }
     }
 }";
         }
@@ -127,7 +131,11 @@ public static class VariableTracker
                 }
             }
 
-            System.IO.File.AppendAllLines(Path.Combine("/app/code_files/", $"{_codeId}values.txt"), lines);
+            // Выводим в stdout для ValueSubstitutionService
+            foreach (var line in lines)
+            {
+                Console.WriteLine(line);
+            }
         }
 
         public static bool IsVariableInitialized(string code, string variableName, int initLine)

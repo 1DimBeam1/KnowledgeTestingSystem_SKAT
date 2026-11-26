@@ -8,5 +8,11 @@
   "AllowedHosts": "*",
   "ConnectionStrings": {
     "KnowledgeTestingDb": "Host=localhost;Port=5432;Database=TestBase;Username=YOUR_USERNAME;Password=YOUR_PASSWORD;"
+  },
+  "Storage": {
+    "Directory": "code_files"
+  },
+  "Interpreter": {
+    "TimeoutSeconds": 15
   }
 }

@@ -158,6 +158,45 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                     b.ToTable("groups", (string)null);
                 });
 
+            modelBuilder.Entity("KnowledgeTestingSystem.Web.Data.Models.ReferenceValue", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("Rank")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Step")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TestId")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("TrackerHitId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("VarName")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("VarType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TestId");
+
+                    b.ToTable("ReferenceValues");
+                });
+
             modelBuilder.Entity("KnowledgeTestingSystem.Web.Data.Models.Session", b =>
                 {
                     b.Property<int>("SessionId")
@@ -179,9 +218,17 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                         .HasColumnType("real")
                         .HasColumnName("difficult");
 
-                    b.Property<int?>("SessionType")
-                        .HasColumnType("integer")
-                        .HasColumnName("session_type");
+                    b.Property<bool>("IsControlType")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_control_type");
+
+                    b.Property<bool>("IsTrainingType")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_training_type");
 
                     b.Property<TimeSpan>("Time")
                         .HasColumnType("interval")
@@ -531,6 +578,10 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("program_step");
 
+                    b.Property<int>("SessionId")
+                        .HasColumnType("integer")
+                        .HasColumnName("session_id");
+
                     b.Property<int>("TestId")
                         .HasColumnType("integer")
                         .HasColumnName("test_id");
@@ -547,7 +598,7 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ProgramStep", "ProgramLineNumber", "OrderNumber", "TestId", "VarName")
+                    b.HasIndex("SessionId", "ProgramStep", "ProgramLineNumber", "OrderNumber", "TestId", "VarName")
                         .IsUnique();
 
                     b.ToTable("variables_solutions_by_programs", (string)null);
@@ -566,9 +617,17 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("order_number");
 
+                    b.Property<int>("SessionId")
+                        .HasColumnType("integer")
+                        .HasColumnName("session_id");
+
                     b.Property<int>("TestId")
                         .HasColumnType("integer")
                         .HasColumnName("test_id");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer")
+                        .HasColumnName("user_id");
 
                     b.Property<int>("UserLineNumber")
                         .HasColumnType("integer")
@@ -590,7 +649,9 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserStep", "UserLineNumber", "OrderNumber", "TestId", "VarName")
+                    b.HasIndex("UserId");
+
+                    b.HasIndex("SessionId", "UserId", "UserStep", "UserLineNumber", "OrderNumber", "TestId", "VarName")
                         .IsUnique();
 
                     b.ToTable("variables_solutions_by_users", (string)null);
@@ -639,6 +700,17 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                     b.Navigation("Session");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("KnowledgeTestingSystem.Web.Data.Models.ReferenceValue", b =>
+                {
+                    b.HasOne("KnowledgeTestingSystem.Web.Data.Models.Test", "Test")
+                        .WithMany()
+                        .HasForeignKey("TestId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Test");
                 });
 
             modelBuilder.Entity("KnowledgeTestingSystem.Web.Data.Models.SessionTest", b =>
@@ -714,6 +786,36 @@ namespace KnowledgeTestingSystem.Web.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("Group");
+                });
+
+            modelBuilder.Entity("KnowledgeTestingSystem.Web.Data.Models.VariablesSolutionsByProgram", b =>
+                {
+                    b.HasOne("KnowledgeTestingSystem.Web.Data.Models.Session", "Session")
+                        .WithMany()
+                        .HasForeignKey("SessionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Session");
+                });
+
+            modelBuilder.Entity("KnowledgeTestingSystem.Web.Data.Models.VariablesSolutionsByUser", b =>
+                {
+                    b.HasOne("KnowledgeTestingSystem.Web.Data.Models.Session", "Session")
+                        .WithMany()
+                        .HasForeignKey("SessionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("KnowledgeTestingSystem.Web.Data.Models.User", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Session");
+
+                    b.Navigation("User");
                 });
 
             modelBuilder.Entity("KnowledgeTestingSystem.Web.Data.Models.Algorithm", b =>

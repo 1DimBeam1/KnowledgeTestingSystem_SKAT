@@ -4,6 +4,7 @@ using KnowledgeTestingSystem.Web.Data;
 using KnowledgeTestingSystem.Web.Data.Models;
 using MarkSubsystem.DTO;
 using Microsoft.EntityFrameworkCore;
+using Serilog;
 
 namespace KnowledgeTestingSystem.Web.Services;
 
@@ -15,20 +16,25 @@ public class EvaluationEngine : IEvaluationEngine
 {
     private readonly KnowledgeTestingDbContext _context;
     private readonly IValueSubstitutionService _valueSubstitutionService;
+    private readonly IReferenceValueService _referenceValueService;
     private readonly ILogger<EvaluationEngine> _logger;
 
     public EvaluationEngine(
         KnowledgeTestingDbContext context,
         IValueSubstitutionService valueSubstitutionService,
+        IReferenceValueService referenceValueService,
         ILogger<EvaluationEngine> logger)
     {
         _context = context;
         _valueSubstitutionService = valueSubstitutionService;
+        _referenceValueService = referenceValueService;
         _logger = logger;
     }
 
     public async Task<EvaluationResponseDto> EvaluateAsync(EvaluationRequestDto request)
     {
+        Log.Information("Начало оценки для userId={UserId}, sessionId={SessionId}, testsCount={TestsCount}", 
+            request.UserId, request.SessionId, request.Tests?.Count ?? 0);
         _logger.LogDebug($"Received request: {JsonSerializer.Serialize(request)}");
 
         var qualityUpdates = new List<UpdateStepResponseDto>();
@@ -155,6 +161,9 @@ public class EvaluationEngine : IEvaluationEngine
 
             var fileContent = new StringBuilder();
             var userDataList = new List<(int Sequence, int LineNumber, string VariableName, string VariableValue)>();
+            // Словарь подстановок для partial credit: (Step, VarName) → user_value
+            var substitutionMap = new Dictionary<(int Step, string VarName), string>();
+
             foreach (var (sequence, variables) in validSequences)
             {
                 var step = variables.First().Step;
@@ -319,22 +328,19 @@ public class EvaluationEngine : IEvaluationEngine
 
                     if (stepMismatch)
                     {
-                        // Р”РѕР±Р°РІР»СЏРµРј СЌР»РµРјРµРЅС‚С‹ РІСЃРµС… РїРµСЂРµРјРµРЅРЅС‹С… РёР· СЌС‚РѕРіРѕ Рё РїРѕСЃР»РµРґСѓСЋС‰РёС… С€Р°РіРѕРІ РїСЂРѕРіСЂР°РјРјС‹
-                        for (int j = i; j < programSteps.Count; j++)
+                        // Partial credit: считаем ошибки только текущего шага i, а не всех последующих
+                        var programSequence = trueProgramSequences.FirstOrDefault(ps => ps.Sequence == programSteps[i]);
+                        if (programSequence != null)
                         {
-                            var programSequence = trueProgramSequences.FirstOrDefault(ps => ps.Sequence == programSteps[j]);
-                            if (programSequence != null)
+                            int sequenceElementsCount = 0;
+                            foreach (var programVar in programSequence.Variables)
                             {
-                                int sequenceElementsCount = 0;
-                                foreach (var programVar in programSequence.Variables)
-                                {
-                                    sequenceElementsCount += CountElements(programVar.Value, programVar.Type, programVar.Rank);
-                                }
-                                mistakes += sequenceElementsCount;
-                                _logger.LogDebug($">>> ADDING {sequenceElementsCount} MISTAKES for wrong step number at program step {programSteps[j]}");
+                                sequenceElementsCount += CountElements(programVar.Value, programVar.Type, programVar.Rank);
                             }
+                            mistakes += sequenceElementsCount;
+                            _logger.LogDebug($">>> ADDING {sequenceElementsCount} MISTAKES for wrong step number at program step {programSteps[i]}");
                         }
-                        break; // Р’С‹С…РѕРґРёРј РїРѕСЃР»Рµ РїРµСЂРІРѕРіРѕ РЅРµСЃРѕРѕС‚РІРµС‚СЃС‚РІРёСЏ
+                        break; // Выходим после первого несоответствия
                     }
                 }
             }
@@ -463,7 +469,16 @@ public class EvaluationEngine : IEvaluationEngine
                         isCorrect = false;
                         int elementMistakes = (int)(total - matches);
                         mistakes += elementMistakes;
+                        
+                        // Partial credit: подставить user_value в эталон для последующих шагов
+                        substitutionMap[(sequence, userVar.VariableName)] = userValue;
+                        
                         _logger.LogDebug($">>> ADDING {elementMistakes} MISTAKES for variable {userVar.VariableName} (matches: {matches}, total: {total})");
+                        
+                        // Serilog: логирование mismatch для partial credit
+                        Log.Warning("MISMATCH: testId={TestId}, sequence={Sequence}, variable={VarName}, " +
+                                   "expected={Expected}, actual={Actual}, matches={Matches}/{Total}",
+                                   testId, sequence, userVar.VariableName, substituteValue, userValue, matches, total);
 
                         if (request.Type == 0)
                         {
@@ -485,6 +500,51 @@ public class EvaluationEngine : IEvaluationEngine
                 }
 
                 // РџСЂРѕРІРµСЂРєР° algoVariables
+                // Обновляем эталонные значения с подстановками для следующего шага
+                if (substitutionMap.Any())
+                {
+                    try
+                    {
+                        var updatedReferenceValues = await _referenceValueService
+                            .ComputeReferenceValuesWithSubstitutionAsync(testId, substitutionMap);
+                        
+                        // Преобразуем обновлённые значения в SubstitutedVariableValue
+                        var updatedProgramValues = updatedReferenceValues.Select(rv => new SubstitutedVariableValue
+                        {
+                            Step = rv.Step,
+                            TrackerHitId = rv.TrackerHitId,
+                            VariableName = rv.VarName,
+                            Type = rv.VarType,
+                            Rank = rv.Rank,
+                            Value = rv.Value
+                        }).ToList();
+                        
+                        trueSubstituteResult = new SubstituteValueResult
+                        {
+                            IsSuccessful = true,
+                            Values = updatedProgramValues,
+                            Mismatches = new List<Mismatch>(),
+                            ProgramSteps = updatedProgramValues.Select(v => v.Step).Distinct().OrderBy(s => s).ToList()
+                        };
+                        
+                        // Обновляем trueProgramSequences
+                        trueProgramSequences = trueSubstituteResult.Values
+                            .GroupBy(sv => sv.Step)
+                            .Select(g => new { Sequence = g.Key, Variables = g.ToList() })
+                            .OrderBy(g => g.Sequence)
+                            .ToList();
+                        
+                        _logger.LogDebug("Updated reference values with substitutions for testId={TestId}, substitutionCount={Count}", testId, substitutionMap.Count);
+                        
+                        // Очищаем словарь подстановок для следующего шага
+                        substitutionMap.Clear();
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "Failed to update reference values with substitutions for testId={TestId}", testId);
+                    }
+                }
+
                 var expectedAlgoVar = algoVariables.FirstOrDefault(av => av.Step == userStep && av.LineNumber == substituteResult.Values.FirstOrDefault(sv => sv.Step == sequence && sv.VariableName == variables.First().VariableName)?.TrackerHitId);
                 if (expectedAlgoVar == null)
                 {
@@ -615,34 +675,31 @@ public class EvaluationEngine : IEvaluationEngine
             float testScore = 0f;
             int userStepsCount = validSequences.Count;
             int programStepsCount = programMaxStep;
-            if (userStepsCount > 0)
+            if (userStepsCount > 0 && programStepsCount > 0 && userAllVariablesCount > 0)
             {
-                if (userAllVariablesCount > 0)
-                {
-                    float rawScore = 100f * (1f - (float)mistakes / userAllVariablesCount) *
-                                     ((float)programStepsCount / userStepsCount);
-                    testScore = Math.Max(0f, Math.Min(100f, rawScore));
-                    testScores.Add(testScore);
+                float rawScore = 100f * (1f - (float)mistakes / userAllVariablesCount) *
+                                 ((float)programStepsCount / userStepsCount);
+                testScore = Math.Max(0f, Math.Min(100f, rawScore));
+                testScores.Add(testScore);
 
-                    // РџРѕРґСЂРѕР±РЅРѕРµ Р»РѕРіРёСЂРѕРІР°РЅРёРµ РґР»СЏ РѕС‚Р»Р°РґРєРё
-                    _logger.LogDebug($"=== SCORE CALCULATION FOR TEST {testId} ===");
-                    _logger.LogDebug($"Mistakes: {mistakes}");
-                    _logger.LogDebug($"User all variables count: {userAllVariablesCount}");
-                    _logger.LogDebug($"User steps count: {userStepsCount}");
-                    _logger.LogDebug($"Program steps count: {programStepsCount}");
-                    _logger.LogDebug($"Error rate: {(float)mistakes / userAllVariablesCount:F4}");
-                    _logger.LogDebug($"Accuracy: {1f - (float)mistakes / userAllVariablesCount:F4}");
-                    _logger.LogDebug($"Step ratio: {(float)programStepsCount / userStepsCount:F4}");
-                    _logger.LogDebug($"Raw score: {rawScore:F2}");
-                    _logger.LogDebug($"Final score: {testScore:F2}");
-                    _logger.LogDebug($"=== END SCORE CALCULATION ===");
-                }
-                else
-                {
-                    // РџРѕР»СЊР·РѕРІР°С‚РµР»СЊ РѕС‚РїСЂР°РІРёР» С€Р°РіРё, РЅРѕ Р±РµР· РїРµСЂРµРјРµРЅРЅС‹С… вЂ” РјРёРЅРёРјР°Р»СЊРЅР°СЏ РѕС†РµРЅРєР°
-                    _logger.LogDebug($"Score calculation skipped for testId={testId}: userAllVariablesCount=0, assigning score=0");
-                    testScores.Add(0f);
-                }
+                // Detailed logging for debugging
+                _logger.LogDebug($"=== SCORE CALCULATION FOR TEST {testId} ===");
+                _logger.LogDebug($"Mistakes: {mistakes}");
+                _logger.LogDebug($"User all variables count: {userAllVariablesCount}");
+                _logger.LogDebug($"User steps count: {userStepsCount}");
+                _logger.LogDebug($"Program steps count: {programStepsCount}");
+                _logger.LogDebug($"Error rate: {(float)mistakes / userAllVariablesCount:F4}");
+                _logger.LogDebug($"Accuracy: {1f - (float)mistakes / userAllVariablesCount:F4}");
+                _logger.LogDebug($"Step ratio: {(float)programStepsCount / userStepsCount:F4}");
+                _logger.LogDebug($"Raw score: {rawScore:F2}");
+                _logger.LogDebug($"Final score: {testScore:F2}");
+                _logger.LogDebug($"=== END SCORE CALCULATION ===");
+            }
+            else
+            {
+                // Insufficient data for calculation: userStepsCount=0 || programStepsCount=0 || userAllVariablesCount=0
+                _logger.LogDebug($"Score calculation skipped for testId={testId}: userStepsCount={userStepsCount}, programStepsCount={programStepsCount}, userAllVariablesCount={userAllVariablesCount}, assigning score=0");
+                testScores.Add(0f);
             }
 
             if (request.Type == 1)
@@ -682,134 +739,145 @@ public class EvaluationEngine : IEvaluationEngine
                 }
             }
 
-            // Handle user and program solutions within a transaction
-            using var transaction = await _context.Database.BeginTransactionAsync();
+            // Handle user and program solutions using execution strategy (Npgsql compatible)
             try
             {
-                // Delete existing user solutions
-                var existingUserSolution = await _context.SolutionsByUsers
-                    .Where(s => s.SessionId == sessionId && s.UserId == userId && s.TestId == testId)
-                    .ToListAsync();
-                if (existingUserSolution.Any())
+                await _context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
                 {
-                    _logger.LogDebug($"Removing existing user solution for sessionId={sessionId}, userId={userId}, testId={testId}");
-                    var existingUserVariables = await _context.VariablesSolutionsByUsers
-                        .Where(v => v.TestId == testId && existingUserSolution.Select(s => s.OrderNumber).Contains(v.OrderNumber))
-                        .ToListAsync();
-                    _context.VariablesSolutionsByUsers.RemoveRange(existingUserVariables);
-                    _context.SolutionsByUsers.RemoveRange(existingUserSolution);
-                    await _context.SaveChangesAsync();
-                    _logger.LogDebug($"Removed {existingUserSolution.Count()} user solutions and {existingUserVariables.Count()} variables");
-                }
-
-                // Add new user solutions
-                foreach (var (sequence, variables) in validSequences)
-                {
-                    var step = variables.First().Step;
-                    var stepDifficulty = stepDifficulties.GetValueOrDefault(step, 0.5f);
-                    var userStep = new SolutionsByUser
+                    using var transaction = await _context.Database.BeginTransactionAsync();
+                    try
                     {
-                        SessionId = sessionId,
-                        UserId = userId,
-                        TestId = testId,
-                        UserStep = step,
-                        UserLineNumber = 1,
-                        OrderNumber = sequence,
-                        StepDifficult = stepDifficulty
-                    };
-                    _context.SolutionsByUsers.Add(userStep);
-                    var variableGroups = variables.GroupBy(v => v.VariableName).ToList(); //new
-
-                    //foreach (var variable in variables)
-                    foreach (var variableGroup in variableGroups) //new
-                    {
-                        var variable = variableGroup.Last(); //new
-                        var userVariable = new VariablesSolutionsByUser
+                        // Delete existing user solutions
+                        var existingUserSolution = await _context.SolutionsByUsers
+                            .Where(s => s.SessionId == sessionId && s.UserId == userId && s.TestId == testId)
+                            .ToListAsync();
+                        if (existingUserSolution.Any())
                         {
-                            UserStep = step,
-                            UserLineNumber = 1,
-                            OrderNumber = sequence,
-                            TestId = testId,
-                            VarName = variable.VariableName,
-                            VarValue = variable.VariableValue
-                        };
-                        _context.VariablesSolutionsByUsers.Add(userVariable);
-                    }
-                }
+                            _logger.LogDebug($"Removing existing user solution for sessionId={sessionId}, userId={userId}, testId={testId}");
+                            var existingUserVariables = await _context.VariablesSolutionsByUsers
+                                .Where(v => v.TestId == testId && v.SessionId == sessionId && existingUserSolution.Select(s => s.OrderNumber).Contains(v.OrderNumber))
+                                .ToListAsync();
+                            _context.VariablesSolutionsByUsers.RemoveRange(existingUserVariables);
+                            _context.SolutionsByUsers.RemoveRange(existingUserSolution);
+                            await _context.SaveChangesAsync();
+                            _logger.LogDebug($"Removed {existingUserSolution.Count()} user solutions and {existingUserVariables.Count()} variables");
+                        }
 
-                // Check for duplicate variables in trueProgramSequences
-                var duplicateProgramVariables = trueProgramSequences
-                    .SelectMany(s => s.Variables, (s, v) => new { s.Sequence, v.VariableName })
-                    .GroupBy(x => new { x.Sequence, x.VariableName })
-                    .Where(g => g.Count() > 1)
-                    .ToList();
-
-                if (duplicateProgramVariables.Any())
-                {
-                    var errorMessage = $"Duplicate variables detected in trueProgramSequences for testId={testId}: {JsonSerializer.Serialize(duplicateProgramVariables)}";
-                    _logger.LogError(errorMessage);
-                    response.Errors.Add(new ErrorDto { TestId = testId, Message = errorMessage });
-                    await transaction.RollbackAsync();
-                    continue;
-                }
-
-                // Delete existing program solutions
-                var existingProgramSolution = await _context.SolutionsByPrograms
-                    .Where(s => s.SessionId == sessionId && s.TestId == testId)
-                    .ToListAsync();
-                if (existingProgramSolution.Any())
-                {
-                    _logger.LogDebug($"Removing existing program solution for sessionId={sessionId}, testId={testId}");
-                    var existingProgramVariables = await _context.VariablesSolutionsByPrograms
-                        .Where(v => v.TestId == testId && existingProgramSolution.Select(s => s.OrderNumber).Contains(v.OrderNumber))
-                        .ToListAsync();
-                    _context.VariablesSolutionsByPrograms.RemoveRange(existingProgramVariables);
-                    _context.SolutionsByPrograms.RemoveRange(existingProgramSolution);
-                    await _context.SaveChangesAsync();
-                    _logger.LogDebug($"Removed {existingProgramSolution.Count()} program solutions and {existingProgramVariables.Count()} variables");
-                }
-
-                // Add new program solutions
-                foreach (var sequence in trueProgramSequences)
-                {
-                    var step = sequence.Sequence;
-                    var stepDifficulty = stepDifficulties.GetValueOrDefault(step, 0.5f);
-                    var programStep = new SolutionsByProgram
-                    {
-                        SessionId = sessionId,
-                        TestId = testId,
-                        ProgramStep = step,
-                        ProgramLineNumber = 1,
-                        OrderNumber = step,
-                        StepDifficult = stepDifficulty
-                    };
-                    _context.SolutionsByPrograms.Add(programStep);
-
-                    //foreach (var variable in sequence.Variables)
-                    var variableGroups = sequence.Variables.GroupBy(v => v.VariableName).ToList(); //new
-                    foreach (var variableGroup in variableGroups) //new
-                    {
-                        var variable = variableGroup.Last(); //new
-                        var programVariable = new VariablesSolutionsByProgram
+                        // Add new user solutions
+                        foreach (var (sequence, variables) in validSequences)
                         {
-                            ProgramStep = step,
-                            ProgramLineNumber = 1,
-                            OrderNumber = step,
-                            TestId = testId,
-                            VarName = variable.VariableName,
-                            VarValue = variable.Value
-                        };
-                        _context.VariablesSolutionsByPrograms.Add(programVariable);
-                    }
-                }
+                            var step = variables.First().Step;
+                            var stepDifficulty = stepDifficulties.GetValueOrDefault(step, 0.5f);
+                            var userStep = new SolutionsByUser
+                            {
+                                SessionId = sessionId,
+                                UserId = userId,
+                                TestId = testId,
+                                UserStep = step,
+                                UserLineNumber = 1,
+                                OrderNumber = sequence,
+                                StepDifficult = stepDifficulty
+                            };
+                            _context.SolutionsByUsers.Add(userStep);
+                            var variableGroups = variables.GroupBy(v => v.VariableName).ToList();
 
-                await _context.SaveChangesAsync();
-                await transaction.CommitAsync();
-                _logger.LogDebug($"Saved solutions for testId={testId}, userId={userId}, sessionId={sessionId}");
+                            foreach (var variableGroup in variableGroups)
+                            {
+                                var variable = variableGroup.Last();
+                                var userVariable = new VariablesSolutionsByUser
+                                {
+                                    SessionId = sessionId,
+                                    UserId = userId,
+                                    UserStep = step,
+                                    UserLineNumber = 1,
+                                    OrderNumber = sequence,
+                                    TestId = testId,
+                                    VarName = variable.VariableName,
+                                    VarValue = variable.VariableValue
+                                };
+                                _context.VariablesSolutionsByUsers.Add(userVariable);
+                            }
+                        }
+
+                        // Check for duplicate variables in trueProgramSequences
+                        var duplicateProgramVariables = trueProgramSequences
+                            .SelectMany(s => s.Variables, (s, v) => new { s.Sequence, v.VariableName })
+                            .GroupBy(x => new { x.Sequence, x.VariableName })
+                            .Where(g => g.Count() > 1)
+                            .ToList();
+
+                        if (duplicateProgramVariables.Any())
+                        {
+                            var errorMessage = $"Duplicate variables detected in trueProgramSequences for testId={testId}: {JsonSerializer.Serialize(duplicateProgramVariables)}";
+                            _logger.LogError(errorMessage);
+                            response.Errors.Add(new ErrorDto { TestId = testId, Message = errorMessage });
+                            await transaction.RollbackAsync();
+                            return;
+                        }
+
+                        // Delete existing program solutions
+                        var existingProgramSolution = await _context.SolutionsByPrograms
+                            .Where(s => s.SessionId == sessionId && s.TestId == testId)
+                            .ToListAsync();
+                        if (existingProgramSolution.Any())
+                        {
+                            _logger.LogDebug($"Removing existing program solution for sessionId={sessionId}, testId={testId}");
+                            var existingProgramVariables = await _context.VariablesSolutionsByPrograms
+                                .Where(v => v.TestId == testId && v.SessionId == sessionId && existingProgramSolution.Select(s => s.OrderNumber).Contains(v.OrderNumber))
+                                .ToListAsync();
+                            _context.VariablesSolutionsByPrograms.RemoveRange(existingProgramVariables);
+                            _context.SolutionsByPrograms.RemoveRange(existingProgramSolution);
+                            await _context.SaveChangesAsync();
+                            _logger.LogDebug($"Removed {existingProgramSolution.Count()} program solutions and {existingProgramVariables.Count()} variables");
+                        }
+
+                        // Add new program solutions
+                        foreach (var sequence in trueProgramSequences)
+                        {
+                            var step = sequence.Sequence;
+                            var stepDifficulty = stepDifficulties.GetValueOrDefault(step, 0.5f);
+                            var programStep = new SolutionsByProgram
+                            {
+                                SessionId = sessionId,
+                                TestId = testId,
+                                ProgramStep = step,
+                                ProgramLineNumber = 1,
+                                OrderNumber = step,
+                                StepDifficult = stepDifficulty
+                            };
+                            _context.SolutionsByPrograms.Add(programStep);
+
+                            var variableGroups = sequence.Variables.GroupBy(v => v.VariableName).ToList();
+                            foreach (var variableGroup in variableGroups)
+                            {
+                                var variable = variableGroup.Last();
+                                var programVariable = new VariablesSolutionsByProgram
+                                {
+                                    SessionId = sessionId,
+                                    ProgramStep = step,
+                                    ProgramLineNumber = 1,
+                                    OrderNumber = step,
+                                    TestId = testId,
+                                    VarName = variable.VariableName,
+                                    VarValue = variable.Value
+                                };
+                                _context.VariablesSolutionsByPrograms.Add(programVariable);
+                            }
+                        }
+
+                        await _context.SaveChangesAsync();
+                        await transaction.CommitAsync();
+                        _logger.LogDebug($"Saved solutions for testId={testId}, userId={userId}, sessionId={sessionId}");
+                    }
+                    catch (Exception)
+                    {
+                        await transaction.RollbackAsync();
+                        throw;
+                    }
+                });
             }
             catch (Exception ex)
             {
-                await transaction.RollbackAsync();
                 _logger.LogError($"Exception in saving solutions: {ex.Message}, InnerException: {ex.InnerException?.Message}");
                 response.Errors.Add(new ErrorDto
                 {
@@ -1098,8 +1166,14 @@ public class EvaluationEngine : IEvaluationEngine
             float normalizedTestDifficulty = Math.Min(Math.Max(testDifficulty, 0f), 1f);
             test.Difficult = normalizedTestDifficulty;
 
+            // Update SolvedCount/UnsolvedCount in the same transaction
+            int totalCorrect = stepResults.Count(sr => sr.IsCorrect);
+            int totalIncorrect = stepResults.Count(sr => !sr.IsCorrect);
+            test.SolvedCount += totalCorrect;
+            test.UnsolvedCount += totalIncorrect;
+
             await _context.SaveChangesAsync();
-            _logger.LogDebug($"Updated quality parameters for testId={testId}");
+            _logger.LogDebug($"Updated quality parameters for testId={testId}: solvedCount+={totalCorrect}, unsolvedCount+={totalIncorrect}");
         }
         catch (Exception ex)
         {
