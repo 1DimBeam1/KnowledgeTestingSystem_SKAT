@@ -21,16 +21,19 @@ public class TestManagementController : ControllerBase
 {
     private readonly KnowledgeTestingDbContext _context;
     private readonly IReferenceValueService _referenceValueService;
+    private readonly AlgorithmApiService _algorithmApiService;
     private readonly ILogger<TestManagementController> _logger;
     private const string StorageDirectory = "/code_files";
 
     public TestManagementController(
         KnowledgeTestingDbContext context,
         IReferenceValueService referenceValueService,
+        AlgorithmApiService algorithmApiService,
         ILogger<TestManagementController> logger)
     {
         _context = context;
         _referenceValueService = referenceValueService;
+        _algorithmApiService = algorithmApiService;
         _logger = logger;
     }
 
@@ -346,8 +349,8 @@ public class TestManagementController : ControllerBase
             var filesToDelete = new List<string>
             {
                 Path.Combine(StorageDirectory, $"test{codeId}_{testIdStr}.cs"),
-                Path.Combine(StorageDirectory, $"test{codeId}_{testIdStr}errors.txt"),
                 Path.Combine(StorageDirectory, $"test{codeId}_{testIdStr}modified.cs"),
+                Path.Combine(StorageDirectory, $"test{codeId}_{testIdStr}errors.txt"),
                 Path.Combine(StorageDirectory, $"test{codeId}_{testIdStr}output.txt"),
                 Path.Combine(StorageDirectory, $"test{codeId}_{testIdStr}warnings.txt"),
                 Path.Combine(StorageDirectory, $"{codeId}_{testIdStr}_errors.txt"),
@@ -449,7 +452,43 @@ public class TestManagementController : ControllerBase
         }
 
         await _context.SaveChangesAsync();
+
+        // Пересчитываем эталонные значения, так как входные данные могли измениться
+        try
+        {
+            await _referenceValueService.ComputeAndSaveReferenceValuesAsync(test.AlgoId, testId);
+            _logger.LogInformation("Эталонные значения пересчитаны для testId={TestId}", testId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Ошибка пересчёта эталонных значений для testId={TestId}", testId);
+        }
+
         return Ok();
+    }
+
+    /// <summary>
+    /// Создаёт инструментированный код для теста и пересчитывает эталонные значения.
+    /// Вызывается при редактировании теста (изменении входных данных).
+    /// </summary>
+    [HttpPost("modify-test-code/{codeId}/{testId}")]
+    public async Task<IActionResult> ModifyTestCode(int codeId, int testId)
+    {
+        try
+        {
+            _logger.LogInformation($"ModifyTestCode: codeId={codeId}, testId={testId}");
+            var result = await _algorithmApiService.ModifyTestAsync(codeId, testId);
+            if (!result)
+            {
+                return BadRequest(new { Error = "Failed to modify test code" });
+            }
+            return Ok(new { Message = $"Test code modified and reference values recalculated for testId={testId}" });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Error in ModifyTestCode for codeId={CodeId}, testId={TestId}", codeId, testId);
+            return StatusCode(500, $"Internal server error: {ex.Message}");
+        }
     }
 
     /// <summary>

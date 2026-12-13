@@ -11,13 +11,14 @@ public static class TestVariableTracker
     private static string _userDataPath;
     private static readonly HashSet<string> _mismatchKeys = new HashSet<string>();
 
-    public static async Task Initialize(string codeId, string userDataPath)
+    public static void Initialize(string codeId, string userDataPath)
     {
         _codeId = codeId;
         _userDataPath = userDataPath;
         _mismatchKeys.Clear();
 
-        await System.IO.File.AppendAllTextAsync("/app/code_files/debug.txt",
+        var debugPath = Path.Combine(Directory.GetCurrentDirectory(), "code_files", "debug.txt");
+        File.AppendAllText(debugPath,
             $"[{DateTime.Now}][TestVariableTracker] Initialized: codeId={codeId}, userDataPath={userDataPath}\n");
     }
 
@@ -40,24 +41,25 @@ public static class TestVariableTracker
         public string ActualValue { get; set; }
     }
 
-    public static async Task<Dictionary<string, object>> TrackVariables(int methodId, int lineNumber, params (string Name, object Value)[] variables)
+    public static Dictionary<string, object> TrackVariables(int methodId, int lineNumber, params (string Name, object Value)[] variables)
     {
         try
         {
-            await System.IO.File.AppendAllTextAsync("/app/code_files/debug.txt",
-                $"[{DateTime.Now}][TrackVariables] Started: methodId={methodId}, lineNumber={lineNumber}, variables={string.Join(",", variables.Select(v => v.Name))}\n");
-
             var valuesLines = new List<string>();
             var mismatchesLines = new List<string>();
-            var userData = await System.IO.File.ReadAllLinesAsync(_userDataPath);
-            var userValues = userData.Skip(1)
-                .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                .Where(parts => parts.Length >= 3 && int.TryParse(parts[0], out int id) && id == methodId)
-                .Select(parts => (VariableName: parts[1], Value: parts[2]))
-                .ToList();
+            var userValues = new List<(string VariableName, string Value)>();
 
-            await System.IO.File.AppendAllTextAsync("/app/code_files/debug.txt",
-                $"[{DateTime.Now}][TrackVariables] User values for methodId={methodId}: {string.Join(",", userValues.Select(kv => $"{kv.VariableName}={kv.Value}"))}\n");
+            // Читаем userdata файл, если он существует и не пуст
+            if (File.Exists(_userDataPath) && new FileInfo(_userDataPath).Length > 0)
+            {
+                var userData = File.ReadAllLines(_userDataPath);
+                userValues = userData
+                    .Where(l => !string.IsNullOrWhiteSpace(l))
+                    .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                    .Where(parts => parts.Length >= 4 && int.TryParse(parts[0], out int step) && step == methodId && int.TryParse(parts[1], out int trackerId) && trackerId == methodId)
+                    .Select(parts => (VariableName: parts[2], Value: parts[3]))
+                    .ToList();
+            }
 
             var updatedValues = new Dictionary<string, object>();
 
@@ -79,51 +81,47 @@ public static class TestVariableTracker
                 else if (rank == 2)
                     typeName = $"{value.GetType().GetElementType().Name}[,]";
 
-                valuesLines.Add($"{lineNumber}//{methodId}//{name}//{typeName}//{rank}//{stringValue}");
+                valuesLines.Add($"{methodId}//{lineNumber}//{name}//{typeName}//{rank}//{stringValue}");
 
                 var matchingUserValues = userValues.Where(uv => uv.VariableName == name).ToList();
                 foreach (var userValue in matchingUserValues)
                 {
                     if (userValue.Value != stringValue)
                     {
-                        string mismatchKey = $"{methodId}//{lineNumber}//{name}//{userValue.Value}";
-                        if (_mismatchKeys.Add(mismatchKey))
-                        {
-                            mismatchesLines.Add($"{methodId}//{lineNumber}//{name}//{stringValue}//{userValue.Value}");
-                        }
+                        mismatchesLines.Add($"{methodId}//{lineNumber}//{name}//{stringValue}//{userValue.Value}");
                     }
                     updatedValues[name] = UpdateVariable(value, userValue.Value, value?.GetType());
                 }
+
+                if (!matchingUserValues.Any())
+                {
+                    updatedValues[name] = value;
+                }
             }
 
-            var valuesPath = $"/app/code_files/{_codeId}values.txt";
-            var mismatchesPath = $"/app/code_files/{_codeId}mismatches.txt";
+            var valuesPath = Path.Combine(Directory.GetCurrentDirectory(), "code_files", $"{_codeId}values.txt");
+            var mismatchesPath = Path.Combine(Directory.GetCurrentDirectory(), "code_files", $"{_codeId}mismatches.txt");
 
-            if (!System.IO.File.Exists(valuesPath))
+            if (!File.Exists(valuesPath))
             {
-                await System.IO.File.WriteAllTextAsync(valuesPath, string.Empty);
-                await System.IO.File.AppendAllTextAsync("/app/code_files/debug.txt",
-                    $"[{DateTime.Now}][TrackVariables] Created values file: {valuesPath}\n");
+                File.WriteAllText(valuesPath, string.Empty);
             }
-            if (!System.IO.File.Exists(mismatchesPath))
+            if (!File.Exists(mismatchesPath))
             {
-                await System.IO.File.WriteAllTextAsync(mismatchesPath, string.Empty);
-                await System.IO.File.AppendAllTextAsync("/app/code_files/debug.txt",
-                    $"[{DateTime.Now}][TrackVariables] Created mismatches file: {mismatchesPath}\n");
+                File.WriteAllText(mismatchesPath, string.Empty);
             }
 
-            await System.IO.File.AppendAllLinesAsync(valuesPath, valuesLines);
-            await System.IO.File.AppendAllLinesAsync(mismatchesPath, mismatchesLines);
+            File.AppendAllLines(valuesPath, valuesLines);
+            File.AppendAllLines(mismatchesPath, mismatchesLines);
 
-            await System.IO.File.AppendAllTextAsync("/app/code_files/debug.txt",
-                $"[{DateTime.Now}][TrackVariables] Completed: methodId={methodId}, lineNumber={lineNumber}, valuesCount={valuesLines.Count}, mismatchesCount={mismatchesLines.Count}, valuesPath={valuesPath}, mismatchesPath={mismatchesPath}\n");
+            // Выводим в stdout для парсинга ValueSubstitutionService
+            Console.WriteLine(string.Join("\n", valuesLines));
+            Console.WriteLine(string.Join("\n", mismatchesLines));
 
             return updatedValues;
         }
         catch (Exception ex)
         {
-            await System.IO.File.AppendAllTextAsync("/app/code_files/debug.txt",
-                $"[{DateTime.Now}][TrackVariables] Error: methodId={methodId}, lineNumber={lineNumber}, message={ex.Message}, stackTrace={ex.StackTrace}\n");
             return new Dictionary<string, object>();
         }
     }
@@ -233,260 +231,218 @@ public static class TestVariableTracker
 
     public static string GetTrackerMethodCode(string codeId)
     {
-        return @"
-public static class TestVariableTracker
-{
-    private static string _codeId;
-    private static string _userDataPath;
-    private static readonly HashSet<string> _mismatchKeys = new HashSet<string>();
-    private static int _currentStep = 0; // Текущий шаг выполнения
-
-    public static void Initialize(string codeId, string userDataPath)
-    {
-        _codeId = codeId;
-        _userDataPath = userDataPath;
-        _mismatchKeys.Clear();
-        _currentStep = 0; // Сбрасываем шаг при инициализации
-
-        File.AppendAllText(""/app/code_files/debug.txt"",
-            $""[{DateTime.Now}][TestVariableTracker] Initialized: codeId={codeId}, userDataPath={userDataPath}\n"");
-    }
-
-    public class ValueData
-    {
-        public int TrackerHitId { get; set; }
-        public int LineNumber { get; set; }
-        public string VariableName { get; set; }
-        public string Type { get; set; }
-        public int Rank { get; set; }
-        public string Value { get; set; }
-    }
-
-    public class MismatchData
-    {
-        public int TrackerHitId { get; set; }
-        public int LineNumber { get; set; }
-        public string VariableName { get; set; }
-        public string ExpectedValue { get; set; } // Значение программы
-        public string ActualValue { get; set; }   // Значение пользователя
-    }
-
-    public static Dictionary<string, object> TrackVariables(int methodId, int lineNumber, params (string Name, object Value)[] variables)
-    {
-        try
-        {
-            _currentStep++; // Увеличиваем шаг при каждом вызове
-
-            File.AppendAllText(""/app/code_files/debug.txt"",
-                $""[{DateTime.Now}][TrackVariables] Started: step={_currentStep}, methodId={methodId}, lineNumber={lineNumber}, variables={string.Join("","", variables.Select(v => v.Name))}\n"");
-
-            var valuesLines = new List<string>();
-            var mismatchesLines = new List<string>();
-            var userData = File.ReadAllLines(_userDataPath);
-            var userValues = userData
-                .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                .Where(parts => parts.Length >= 4 && int.TryParse(parts[0], out int step) && step == _currentStep && int.TryParse(parts[1], out int trackerId) && trackerId == methodId)
-                .Select(parts => (VariableName: parts[2], Value: parts[3]))
-                .ToList();
-
-            // Проверяем, есть ли данные для текущего шага с неверным трекером
-            var wrongTrackerData = userData
-                .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                .Where(parts => parts.Length >= 4 && int.TryParse(parts[0], out int step) && step == _currentStep && int.TryParse(parts[1], out int trackerId) && trackerId != methodId)
-                .ToList();
-
-            File.AppendAllText(""/app/code_files/debug.txt"",
-                $""[{DateTime.Now}][TrackVariables] User values for step={_currentStep}, methodId={methodId}: {string.Join("","", userValues.Select(kv => $""{kv.VariableName}={kv.Value}""))}\n"");
-
-            var updatedValues = new Dictionary<string, object>();
-
-            foreach (var (name, value) in variables)
-            {
-                string stringValue = value switch
-                {
-                    Array array when array.Rank == 1 => string.Join("","", array.Cast<object>().Select(x => x?.ToString() ?? ""null"")),
-                    Array array when array.Rank == 2 => string.Join("";"", Enumerable.Range(0, array.GetLength(0))
-                        .Select(i => string.Join("","", Enumerable.Range(0, array.GetLength(1))
-                            .Select(j => array.GetValue(i, j)?.ToString() ?? ""null"")))),
-                    _ => value?.ToString() ?? ""null""
-                };
-
-                string typeName = value?.GetType().Name ?? ""null"";
-                int rank = value is Array arr ? arr.Rank : 0;
-                if (rank == 1)
-                    typeName = $""{value.GetType().GetElementType().Name}[]"";
-                else if (rank == 2)
-                    typeName = $""{value.GetType().GetElementType().Name}[,]"";
-
-                valuesLines.Add($""{_currentStep}//{methodId}//{name}//{typeName}//{rank}//{stringValue}"");
-
-                // Проверяем, есть ли данные с неверным трекером для текущего шага
-                if (wrongTrackerData.Any())
-                {
-                    string mismatchKey = $""{_currentStep}//{methodId}//{lineNumber}//{name}//wrong_tracker"";
-                    if (_mismatchKeys.Add(mismatchKey))
-                    {
-                        mismatchesLines.Add($""{_currentStep}//{methodId}//{lineNumber}//{name}//пользователь ушёл в другой шаг"");
-                    }
-                    updatedValues[name] = value; // Не подменяем значение
-                    continue; // Пропускаем дальнейшую обработку этой переменной
-                }
-
-                var matchingUserValues = userValues.Where(uv => uv.VariableName == name).ToList();
-                foreach (var userValue in matchingUserValues)
-                {
-                    if (userValue.Value != stringValue)
-                    {
-                        string mismatchKey = $""{_currentStep}//{methodId}//{lineNumber}//{name}//{userValue.Value}"";
-                        if (_mismatchKeys.Add(mismatchKey))
-                        {
-                            mismatchesLines.Add($""{_currentStep}//{methodId}//{lineNumber}//{name}//{stringValue}//{userValue.Value}"");
-                        }
-                    }
-                    updatedValues[name] = UpdateVariable(value, userValue.Value, value?.GetType());
-                }
-
-                // Если пользовательских данных для переменной нет, сохраняем исходное значение
-                if (!matchingUserValues.Any())
-                {
-                    updatedValues[name] = value;
-                }
-            }
-
-            var valuesPath = $""/app/code_files/{_codeId}values.txt"";
-            var mismatchesPath = $""/app/code_files/{_codeId}mismatches.txt"";
-
-            if (!File.Exists(valuesPath))
-            {
-                File.WriteAllText(valuesPath, string.Empty);
-                File.AppendAllText(""/app/code_files/debug.txt"",
-                    $""[{DateTime.Now}][TrackVariables] Created values file: {valuesPath}\n"");
-            }
-            if (!File.Exists(mismatchesPath))
-            {
-                File.WriteAllText(mismatchesPath, string.Empty);
-                File.AppendAllText(""/app/code_files/debug.txt"",
-                    $""[{DateTime.Now}][TrackVariables] Created mismatches file: {mismatchesPath}\n"");
-            }
-
-            File.AppendAllLines(valuesPath, valuesLines);
-            File.AppendAllLines(mismatchesPath, mismatchesLines);
-
-            File.AppendAllText(""/app/code_files/debug.txt"",
-                $""[{DateTime.Now}][TrackVariables] Completed: step={_currentStep}, methodId={methodId}, lineNumber={lineNumber}, valuesCount={valuesLines.Count}, mismatchesCount={mismatchesLines.Count}, valuesPath={valuesPath}, mismatchesPath={mismatchesPath}\n"");
-
-            return updatedValues;
-        }
-        catch (Exception ex)
-        {
-            File.AppendAllText(""/app/code_files/debug.txt"",
-                $""[{DateTime.Now}][TrackVariables] Error: step={_currentStep}, methodId={methodId}, lineNumber={lineNumber}, message={ex.Message}, stackTrace={ex.StackTrace}\n"");
-            return new Dictionary<string, object>();
-        }
-    }
-
-    private static object UpdateVariable(object variable, string userValue, Type variableType)
-    {
-        if (variableType == null || userValue == null)
-            return variable;
-
-        if (variableType == typeof(int))
-        {
-            if (int.TryParse(userValue, out int value))
-                return value;
-        }
-        else if (variableType == typeof(float))
-        {
-            if (float.TryParse(userValue.Replace(""."", "",""), out float value))
-                return value;
-        }
-        else if (variableType == typeof(double))
-        {
-            if (double.TryParse(userValue.Replace(""."", "",""), out double value))
-                return value;
-        }
-        else if (variableType == typeof(char))
-        {
-            if (userValue.StartsWith(""'"") && userValue.EndsWith(""'"") && userValue.Length == 3)
-                return userValue[1];
-        }
-        else if (variableType == typeof(string))
-        {
-            if (userValue.StartsWith(""\"""") && userValue.EndsWith(""\""""))
-                return userValue.Substring(1, userValue.Length - 2);
-        }
-        else if (variableType == typeof(int[]))
-        {
-            var values = userValue.Split(',', StringSplitOptions.RemoveEmptyEntries)
-                .Select(v => int.Parse(v.Trim()))
-                .ToArray();
-            return values;
-        }
-        else if (variableType == typeof(float[]))
-        {
-            var values = userValue.Split(',', StringSplitOptions.RemoveEmptyEntries)
-                .Select(v => float.Parse(v.Trim().Replace(""."", "","")))
-                .ToArray();
-            return values;
-        }
-        else if (variableType == typeof(double[]))
-        {
-            var values = userValue.Split(',', StringSplitOptions.RemoveEmptyEntries)
-                .Select(v => double.Parse(v.Trim().Replace(""."", "","")))
-                .ToArray();
-            return values;
-        }
-        else if (variableType == typeof(int[,]))
-        {
-            var rows = userValue.Split(';', StringSplitOptions.RemoveEmptyEntries)
-                .Select(row => row.Split(',', StringSplitOptions.RemoveEmptyEntries)
-                    .Select(v => int.Parse(v.Trim()))
-                    .ToArray())
-                .ToArray();
-            if (rows.Length > 0 && rows[0].Length > 0)
-            {
-                var newArray = new int[rows.Length, rows[0].Length];
-                for (int i = 0; i < rows.Length; i++)
-                    for (int j = 0; j < rows[i].Length; j++)
-                        newArray[i, j] = rows[i][j];
-                return newArray;
-            }
-        }
-        else if (variableType == typeof(float[,]))
-        {
-            var rows = userValue.Split(';', StringSplitOptions.RemoveEmptyEntries)
-                .Select(row => row.Split(',', StringSplitOptions.RemoveEmptyEntries)
-                    .Select(v => float.Parse(v.Trim().Replace(""."", "","")))
-                    .ToArray())
-                .ToArray();
-            if (rows.Length > 0 && rows[0].Length > 0)
-            {
-                var newArray = new float[rows.Length, rows[0].Length];
-                for (int i = 0; i < rows.Length; i++)
-                    for (int j = 0; j < rows[i].Length; j++)
-                        newArray[i, j] = rows[i][j];
-                return newArray;
-            }
-        }
-        else if (variableType == typeof(double[,]))
-        {
-            var rows = userValue.Split(';', StringSplitOptions.RemoveEmptyEntries)
-                .Select(row => row.Split(',', StringSplitOptions.RemoveEmptyEntries)
-                    .Select(v => double.Parse(v.Trim().Replace(""."", "","")))
-                    .ToArray())
-                .ToArray();
-            if (rows.Length > 0 && rows[0].Length > 0)
-            {
-                var newArray = new double[rows.Length, rows[0].Length];
-                for (int i = 0; i < rows.Length; i++)
-                    for (int j = 0; j < rows[i].Length; j++)
-                        newArray[i, j] = rows[i][j];
-                return newArray;
-            }
-        }
-
-        return variable;
-    }
-}";
+        var q = "\"";
+        var sb = new System.Text.StringBuilder();
+        
+        sb.AppendLine("public static class TestVariableTracker");
+        sb.AppendLine("{");
+        sb.AppendLine("    private static string _codeId;");
+        sb.AppendLine("    private static string _userDataPath;");
+        sb.AppendLine("    private static readonly HashSet<string> _mismatchKeys = new HashSet<string>();");
+        sb.AppendLine("    private static int _currentStep = 0;");
+        sb.AppendLine();
+        sb.AppendLine("    public static void Initialize(string codeId, string userDataPath)");
+        sb.AppendLine("    {");
+        sb.AppendLine("        _codeId = codeId;");
+        sb.AppendLine("        _userDataPath = userDataPath;");
+        sb.AppendLine("        _mismatchKeys.Clear();");
+        sb.AppendLine("        _currentStep = 0;");
+        sb.AppendLine();
+        sb.AppendLine("        File.AppendAllText(Path.Combine(Directory.GetCurrentDirectory(), " + q + "code_files" + q + ", " + q + "debug.txt" + q + "),");
+        sb.AppendLine("            $" + q + "[{DateTime.Now}][TestVariableTracker] Initialized: codeId={codeId}, userDataPath={userDataPath}\\n" + q + ");");
+        sb.AppendLine("    }");
+        sb.AppendLine();
+        sb.AppendLine("    public static Dictionary<string, object> TrackVariables(int methodId, int lineNumber, params (string Name, object Value)[] variables)");
+        sb.AppendLine("    {");
+        sb.AppendLine("        try");
+        sb.AppendLine("        {");
+        sb.AppendLine("            _currentStep++;");
+        sb.AppendLine();
+        sb.AppendLine("            var valuesLines = new List<string>();");
+        sb.AppendLine("            var mismatchesLines = new List<string>();");
+        sb.AppendLine("            var userValues = new List<(string VariableName, string Value)>();");
+        sb.AppendLine();
+        sb.AppendLine("            // Читаем userdata файл, если он существует и не пуст");
+        sb.AppendLine("            if (File.Exists(_userDataPath) && new FileInfo(_userDataPath).Length > 0)");
+        sb.AppendLine("            {");
+        sb.AppendLine("                var userData = File.ReadAllLines(_userDataPath);");
+        sb.AppendLine("                userValues = userData");
+        sb.AppendLine("                    .Where(l => !string.IsNullOrWhiteSpace(l))");
+        sb.AppendLine("                    .Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries))");
+        sb.AppendLine("                    .Where(parts => parts.Length >= 4 && int.TryParse(parts[0], out int step) && step == _currentStep && int.TryParse(parts[1], out int trackerId) && trackerId == methodId)");
+        sb.AppendLine("                    .Select(parts => (VariableName: parts[2], Value: parts[3]))");
+        sb.AppendLine("                    .ToList();");
+        sb.AppendLine("            }");
+        sb.AppendLine();
+        sb.AppendLine("            var updatedValues = new Dictionary<string, object>();");
+        sb.AppendLine();
+        sb.AppendLine("            foreach (var (name, value) in variables)");
+        sb.AppendLine("            {");
+        sb.AppendLine("                string stringValue = value switch");
+        sb.AppendLine("                {");
+        sb.AppendLine("                    Array array when array.Rank == 1 => string.Join(\",\", array.Cast<object>().Select(x => x?.ToString() ?? " + q + "null" + q + ")),");
+        sb.AppendLine("                    Array array when array.Rank == 2 => string.Join(\";\", Enumerable.Range(0, array.GetLength(0))");
+        sb.AppendLine("                        .Select(i => string.Join(\",\", Enumerable.Range(0, array.GetLength(1))");
+        sb.AppendLine("                            .Select(j => array.GetValue(i, j)?.ToString() ?? " + q + "null" + q + ")))),");
+        sb.AppendLine("                    _ => value?.ToString() ?? " + q + "null" + q);
+        sb.AppendLine("                };");
+        sb.AppendLine();
+        sb.AppendLine("                string typeName = value?.GetType().Name ?? " + q + "null" + q + ";");
+        sb.AppendLine("                int rank = value is Array arr ? arr.Rank : 0;");
+        sb.AppendLine("                if (rank == 1)");
+        sb.AppendLine("                    typeName = $" + q + "{value.GetType().GetElementType().Name}[]" + q + ";");
+        sb.AppendLine("                else if (rank == 2)");
+        sb.AppendLine("                    typeName = $" + q + "{value.GetType().GetElementType().Name}[,]" + q + ";");
+        sb.AppendLine();
+        sb.AppendLine("                valuesLines.Add($" + q + "{_currentStep}//{methodId}//{name}//{typeName}//{rank}//{stringValue}" + q + ");");
+        sb.AppendLine();
+        sb.AppendLine("                var matchingUserValues = userValues.Where(uv => uv.VariableName == name).ToList();");
+        sb.AppendLine("                foreach (var userValue in matchingUserValues)");
+        sb.AppendLine("                {");
+        sb.AppendLine("                    if (userValue.Value != stringValue)");
+        sb.AppendLine("                    {");
+        sb.AppendLine("                        mismatchesLines.Add($" + q + "{_currentStep}//{methodId}//{lineNumber}//{name}//{stringValue}//{userValue.Value}" + q + ");");
+        sb.AppendLine("                    }");
+        sb.AppendLine("                    updatedValues[name] = UpdateVariable(value, userValue.Value, value?.GetType());");
+        sb.AppendLine("                }");
+        sb.AppendLine();
+        sb.AppendLine("                if (!matchingUserValues.Any())");
+        sb.AppendLine("                {");
+        sb.AppendLine("                    updatedValues[name] = value;");
+        sb.AppendLine("                }");
+        sb.AppendLine("            }");
+        sb.AppendLine();
+        sb.AppendLine("            var valuesPath = Path.Combine(Directory.GetCurrentDirectory(), " + q + "code_files" + q + ", $" + q + "{_codeId}values.txt" + q + ");");
+        sb.AppendLine("            var mismatchesPath = Path.Combine(Directory.GetCurrentDirectory(), " + q + "code_files" + q + ", $" + q + "{_codeId}mismatches.txt" + q + ");");
+        sb.AppendLine();
+        sb.AppendLine("            if (!File.Exists(valuesPath))");
+        sb.AppendLine("            {");
+        sb.AppendLine("                File.WriteAllText(valuesPath, string.Empty);");
+        sb.AppendLine("            }");
+        sb.AppendLine("            if (!File.Exists(mismatchesPath))");
+        sb.AppendLine("            {");
+        sb.AppendLine("                File.WriteAllText(mismatchesPath, string.Empty);");
+        sb.AppendLine("            }");
+        sb.AppendLine();
+        sb.AppendLine("            File.AppendAllLines(valuesPath, valuesLines);");
+        sb.AppendLine("            File.AppendAllLines(mismatchesPath, mismatchesLines);");
+        sb.AppendLine();
+        sb.AppendLine("            // Выводим в stdout для парсинга ValueSubstitutionService");
+        sb.AppendLine("            Console.WriteLine(string.Join(" + q + "\\n" + q + ", valuesLines));");
+        sb.AppendLine("            Console.WriteLine(string.Join(" + q + "\\n" + q + ", mismatchesLines));");
+        sb.AppendLine();
+        sb.AppendLine("            return updatedValues;");
+        sb.AppendLine("        }");
+        sb.AppendLine("        catch (Exception ex)");
+        sb.AppendLine("        {");
+        sb.AppendLine("            return new Dictionary<string, object>();");
+        sb.AppendLine("        }");
+        sb.AppendLine("    }");
+        sb.AppendLine();
+        sb.AppendLine("    private static object UpdateVariable(object variable, string userValue, Type variableType)");
+        sb.AppendLine("    {");
+        sb.AppendLine("        if (variableType == null || userValue == null)");
+        sb.AppendLine("            return variable;");
+        sb.AppendLine();
+        sb.AppendLine("        if (variableType == typeof(int))");
+        sb.AppendLine("        {");
+        sb.AppendLine("            if (int.TryParse(userValue, out int value))");
+        sb.AppendLine("                return value;");
+        sb.AppendLine("        }");
+        sb.AppendLine("        else if (variableType == typeof(float))");
+        sb.AppendLine("        {");
+        sb.AppendLine("            if (float.TryParse(userValue.Replace(" + q + "." + q + ", " + q + "," + q + "), out float value))");
+        sb.AppendLine("                return value;");
+        sb.AppendLine("        }");
+        sb.AppendLine("        else if (variableType == typeof(double))");
+        sb.AppendLine("        {");
+        sb.AppendLine("            if (double.TryParse(userValue.Replace(" + q + "." + q + ", " + q + "," + q + "), out double value))");
+        sb.AppendLine("                return value;");
+        sb.AppendLine("        }");
+        sb.AppendLine("        else if (variableType == typeof(char))");
+        sb.AppendLine("        {");
+        sb.AppendLine("            if (userValue.StartsWith(" + q + "'" + q + ") && userValue.EndsWith(" + q + "'" + q + ") && userValue.Length == 3)");
+        sb.AppendLine("                return userValue[1];");
+        sb.AppendLine("        }");
+        sb.AppendLine("        else if (variableType == typeof(string))");
+        sb.AppendLine("        {");
+        sb.AppendLine("            if (userValue.StartsWith(" + q + "\\\"" + q + ") && userValue.EndsWith(" + q + "\\\"" + q + "))");
+        sb.AppendLine("                return userValue.Substring(1, userValue.Length - 2);");
+        sb.AppendLine("        }");
+        sb.AppendLine("        else if (variableType == typeof(int[]))");
+        sb.AppendLine("        {");
+        sb.AppendLine("            var values = userValue.Split(',', StringSplitOptions.RemoveEmptyEntries)");
+        sb.AppendLine("                .Select(v => int.Parse(v.Trim()))");
+        sb.AppendLine("                .ToArray();");
+        sb.AppendLine("            return values;");
+        sb.AppendLine("        }");
+        sb.AppendLine("        else if (variableType == typeof(float[]))");
+        sb.AppendLine("        {");
+        sb.AppendLine("            var values = userValue.Split(',', StringSplitOptions.RemoveEmptyEntries)");
+        sb.AppendLine("                .Select(v => float.Parse(v.Trim().Replace(" + q + "." + q + ", " + q + "," + q + ")))");
+        sb.AppendLine("                .ToArray();");
+        sb.AppendLine("            return values;");
+        sb.AppendLine("        }");
+        sb.AppendLine("        else if (variableType == typeof(double[]))");
+        sb.AppendLine("        {");
+        sb.AppendLine("            var values = userValue.Split(',', StringSplitOptions.RemoveEmptyEntries)");
+        sb.AppendLine("                .Select(v => double.Parse(v.Trim().Replace(" + q + "." + q + ", " + q + "," + q + ")))");
+        sb.AppendLine("                .ToArray();");
+        sb.AppendLine("            return values;");
+        sb.AppendLine("        }");
+        sb.AppendLine("        else if (variableType == typeof(int[,]))");
+        sb.AppendLine("        {");
+        sb.AppendLine("            var rows = userValue.Split(';', StringSplitOptions.RemoveEmptyEntries)");
+        sb.AppendLine("                .Select(row => row.Split(',', StringSplitOptions.RemoveEmptyEntries)");
+        sb.AppendLine("                    .Select(v => int.Parse(v.Trim()))");
+        sb.AppendLine("                    .ToArray())");
+        sb.AppendLine("                .ToArray();");
+        sb.AppendLine("            if (rows.Length > 0 && rows[0].Length > 0)");
+        sb.AppendLine("            {");
+        sb.AppendLine("                var newArray = new int[rows.Length, rows[0].Length];");
+        sb.AppendLine("                for (int i = 0; i < rows.Length; i++)");
+        sb.AppendLine("                    for (int j = 0; j < rows[i].Length; j++)");
+        sb.AppendLine("                        newArray[i, j] = rows[i][j];");
+        sb.AppendLine("                return newArray;");
+        sb.AppendLine("            }");
+        sb.AppendLine("        }");
+        sb.AppendLine("        else if (variableType == typeof(float[,]))");
+        sb.AppendLine("        {");
+        sb.AppendLine("            var rows = userValue.Split(';', StringSplitOptions.RemoveEmptyEntries)");
+        sb.AppendLine("                .Select(row => row.Split(',', StringSplitOptions.RemoveEmptyEntries)");
+        sb.AppendLine("                    .Select(v => float.Parse(v.Trim().Replace(" + q + "." + q + ", " + q + "," + q + ")))");
+        sb.AppendLine("                    .ToArray())");
+        sb.AppendLine("                .ToArray();");
+        sb.AppendLine("            if (rows.Length > 0 && rows[0].Length > 0)");
+        sb.AppendLine("            {");
+        sb.AppendLine("                var newArray = new float[rows.Length, rows[0].Length];");
+        sb.AppendLine("                for (int i = 0; i < rows.Length; i++)");
+        sb.AppendLine("                    for (int j = 0; j < rows[i].Length; j++)");
+        sb.AppendLine("                        newArray[i, j] = rows[i][j];");
+        sb.AppendLine("                return newArray;");
+        sb.AppendLine("            }");
+        sb.AppendLine("        }");
+        sb.AppendLine("        else if (variableType == typeof(double[,]))");
+        sb.AppendLine("        {");
+        sb.AppendLine("            var rows = userValue.Split(';', StringSplitOptions.RemoveEmptyEntries)");
+        sb.AppendLine("                .Select(row => row.Split(',', StringSplitOptions.RemoveEmptyEntries)");
+        sb.AppendLine("                    .Select(v => double.Parse(v.Trim().Replace(" + q + "." + q + ", " + q + "," + q + ")))");
+        sb.AppendLine("                    .ToArray())");
+        sb.AppendLine("                .ToArray();");
+        sb.AppendLine("            if (rows.Length > 0 && rows[0].Length > 0)");
+        sb.AppendLine("            {");
+        sb.AppendLine("                var newArray = new double[rows.Length, rows[0].Length];");
+        sb.AppendLine("                for (int i = 0; i < rows.Length; i++)");
+        sb.AppendLine("                    for (int j = 0; j < rows[i].Length; j++)");
+        sb.AppendLine("                        newArray[i, j] = rows[i][j];");
+        sb.AppendLine("                return newArray;");
+        sb.AppendLine("            }");
+        sb.AppendLine("        }");
+        sb.AppendLine();
+        sb.AppendLine("        return variable;");
+        sb.AppendLine("    }");
+        sb.AppendLine("}");
+        
+        return sb.ToString();
     }
 }

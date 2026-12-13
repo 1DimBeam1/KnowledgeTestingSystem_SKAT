@@ -395,9 +395,7 @@
             }
             else
             {
-                // Удаляем старый тест
-                await AlgorithmService.DeleteTestAsync(TaskId.Value);
-                // Создаем новый тест
+                // Обновляем существующий тест (не создаём новый)
                 var updates = inputVariables.Select(v => new VariableUpdateDto
                     {
                         LineNumber = v.LineNumber,
@@ -405,15 +403,12 @@
                         Value = v.VarValue
                     }).ToList();
 
-                var createdTestId = await AlgorithmService.CreateTestWithValuesAsync(selectedAlgorithmId, updates);
-                if (createdTestId.HasValue)
+                // Обновляем входные данные теста
+                success = await AlgorithmService.UpdateTestAsync(TaskId.Value, test, inputData);
+                if (success)
                 {
-                    test.TestId = createdTestId.Value;
-                    success = await AlgorithmService.CreateHelperAsync(createdTestId.Value, test);
-                    if (success)
-                    {
-                        success = await AlgorithmService.ModifyTestAsync(selectedAlgorithmId, createdTestId.Value);
-                    }
+                    // Пересобираем модифицированный код и пересчитываем эталоны
+                    success = await AlgorithmService.ModifyTestAsync(selectedAlgorithmId, TaskId.Value);
                 }
             }
         }

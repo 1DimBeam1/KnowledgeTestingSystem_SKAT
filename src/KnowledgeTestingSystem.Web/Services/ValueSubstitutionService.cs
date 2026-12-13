@@ -44,7 +44,7 @@ public class ValueSubstitutionService : IValueSubstitutionService
 
             // Формируем пути к файлам
             string userDataPath = Path.Combine(_storageDirectory, $"{codeId}_{testId}_userdata.txt");
-            string modifiedCodePath = Path.Combine(_storageDirectory, $"test{codeId}_{testId}.cs");
+            string modifiedCodePath = Path.Combine(_storageDirectory, $"test{codeId}_{testId}modified.cs");
 
             // Проверяем существование модифицированного файла
             if (!System.IO.File.Exists(modifiedCodePath))

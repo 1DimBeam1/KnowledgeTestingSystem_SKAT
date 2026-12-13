@@ -1070,6 +1070,18 @@ namespace KnowledgeTestingSystem.Web.Services
 
                 await _context.SaveChangesAsync();
 
+                // Пересчитываем эталонные значения, так как входные данные могли измениться
+                try
+                {
+                    await _referenceValueService.ComputeAndSaveReferenceValuesAsync(test.AlgoId, testId);
+                    _logger.LogInformation("Эталонные значения пересчитаны для testId={TestId}", testId);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Ошибка пересчёта эталонных значений для testId={TestId}", testId);
+                    // Не останавливаем обновление теста, но логируем ошибку
+                }
+
                 _logger.LogInformation($"Updated test {testId}");
                 return true;
             }
@@ -1376,13 +1388,6 @@ namespace KnowledgeTestingSystem.Web.Services
                 var sourceFilePath = Path.Combine(StorageDirectory, $"test{codeId}_{testId}.cs");
                 var modifiedFilePath = Path.Combine(StorageDirectory, $"test{codeId}_{testId}modified.cs");
 
-                // Проверяем отсутствие модифицированного файла
-                if (System.IO.File.Exists(modifiedFilePath))
-                {
-                    _logger.LogWarning($"Modified file already exists: {modifiedFilePath}");
-                    return true; // Уже создан, ничего не делаем
-                }
-
                 // Проверяем существование исходного файла
                 if (!System.IO.File.Exists(sourceFilePath))
                 {
@@ -1391,9 +1396,27 @@ namespace KnowledgeTestingSystem.Web.Services
                     return false;
                 }
 
+                // Удаляем старый модифицированный файл для перезаписи
+                if (System.IO.File.Exists(modifiedFilePath))
+                {
+                    System.IO.File.Delete(modifiedFilePath);
+                    _logger.LogInformation($"Deleted old modified file: {modifiedFilePath}");
+                }
+
                 // Читаем исходный код
                 var sourceLines = await System.IO.File.ReadAllLinesAsync(sourceFilePath);
                 _logger.LogInformation($"Read source file: {sourceFilePath}, lines: {sourceLines.Length}");
+
+                // Читаем входные данные из БД для подстановки значений
+                var inputData = await _context.TestInputData
+                    .Where(t => t.TestId == testId)
+                    .ToListAsync();
+
+                var inputValues = inputData.ToDictionary(
+                    i => i.VarName,
+                    i => (Value: i.VarValue, Type: i.VarType, LineNumber: i.LineNumber));
+
+                _logger.LogInformation($"Read {inputValues.Count} input values for testId={testId}");
 
                 // Читаем трекеры из TrackedVariables (Step > 0, т.е. не входные данные)
                 var trackers = await _context.TrackedVariables
@@ -1503,6 +1526,18 @@ namespace KnowledgeTestingSystem.Web.Services
                 int sourceLineNumber = currentLine + 1; // Номер строки в исходном файле (1-based)
                 if (sourceLineNumber == lineNumber)
                 {
+                    // Проверяем, является ли следующая строка открывающей скобкой {
+                    bool nextLineIsBrace = (currentLine + 1 < sourceLines.Length) &&
+                                           sourceLines[currentLine + 1].Trim() == "{";
+
+                    if (nextLineIsBrace)
+                    {
+                        // Вставляем трекер ПОСЛЕ открывающей скобки, а не ДО неё
+                        // Сначала добавим текущую строку (заголовок for/while/if)
+                        // Потом в следующем шаге добавим { и трекер
+                        continue;
+                    }
+
                     stepCounter++;
                     string trackerVar = $"updates_{lineNumber}_{i}";
                     string trackerCall = $"    var {trackerVar} = TestVariableTracker.TrackVariables({lineNumber}, {stepCounter}, {string.Join(", ", variables.Select(v => $"(\"{v}\", {v})"))});";
@@ -1518,14 +1553,75 @@ namespace KnowledgeTestingSystem.Web.Services
             }
         }
 
+        // Второй проход: вставляем трекеры после открывающих скобок
+        var finalLines = new List<string>();
+        for (int i = 0; i < modifiedLines.Count; i++)
+        {
+            finalLines.Add(modifiedLines[i]);
+
+            // Если текущая строка — это открывающая скобка {
+            // и трекер относится к предыдущей строке (заголовку цикла)
+            if (modifiedLines[i].Trim() == "{")
+            {
+                // Ищем трекер, который должен быть после предыдущей строки
+                // Это трекеры, которые были пропущены в первом проходе
+                for (int t = 0; t < trackerList.Count; t++)
+                {
+                    if (trackerInserted[t]) continue;
+
+                    var (lineNumber, variables) = trackerList[t];
+                    // Проверяем, была ли предыдущая строка заголовком этого трекера
+                    // Сравниваем с sourceLines
+                    int prevSourceLine = modifiedLines.Count > 0 ? i - 1 : -1;
+                    // Простая проверка: если предыдущая строка содержит for/while/if
+                    var prevLine = (i > 0) ? modifiedLines[i - 1].Trim() : "";
+                    if (prevLine.Contains("for ") || prevLine.Contains("while ") || prevLine.Contains("if "))
+                    {
+                        stepCounter++;
+                        string trackerVar = $"updates_{lineNumber}_{t}";
+                        string trackerCall = $"    var {trackerVar} = TestVariableTracker.TrackVariables({lineNumber}, {stepCounter}, {string.Join(", ", variables.Select(v => $"(\"{v}\", {v})"))});";
+                        finalLines.Add(trackerCall);
+                        foreach (string variable in variables)
+                        {
+                            string typeCast = DetermineTypeCast(variable, variableTypes);
+                            finalLines.Add($"    if ({trackerVar}.ContainsKey(\"{variable}\")) {variable} = {typeCast}{trackerVar}[\"{variable}\"];");
+                        }
+                        trackerInserted[t] = true;
+                        _logger.LogInformation($"Inserted tracker after brace for line {lineNumber}, variables: {string.Join(", ", variables)}");
+                        break;
+                    }
+                }
+            }
+        }
+        modifiedLines = finalLines;
+
         // Добавляем класс TestVariableTracker
         modifiedLines.Add("");
         modifiedLines.Add(TestVariableTracker.GetTrackerMethodCode($"{codeId}_{testId}"));
         _logger.LogInformation($"Added TestVariableTracker class code");
 
+        // Подставляем новые значения входных переменных из БД
+        if (inputValues.Any())
+        {
+            modifiedLines = SubstituteInputValues(modifiedLines, inputValues, variableTypes);
+            _logger.LogInformation($"Substituted {inputValues.Count} input values in modified file");
+        }
+
         // Записываем в модифицированный файл
         await System.IO.File.WriteAllLinesAsync(modifiedFilePath, modifiedLines);
         _logger.LogInformation($"Created modified file: {modifiedFilePath}, lines: {modifiedLines.Count}");
+
+        // Пересчитываем эталонные значения для модифицированного теста
+        try
+        {
+            await _referenceValueService.ComputeAndSaveReferenceValuesAsync(codeId, testId);
+            _logger.LogInformation("Эталонные значения пересчитаны для testId={TestId} после ModifyTestAsync", testId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Ошибка пересчёта эталонных значений после ModifyTestAsync для testId={TestId}", testId);
+            // Не останавливаем выполнение, но логируем ошибку
+        }
 
         return true;
     }
@@ -1536,16 +1632,19 @@ namespace KnowledgeTestingSystem.Web.Services
     }
 }
 
-private Dictionary<string, string> ParseVariableTypes(string[] codeLines)
+    private Dictionary<string, string> ParseVariableTypes(string[] codeLines)
 {
     var typeMap = new Dictionary<string, string>();
+
     for (int i = 0; i < codeLines.Length; i++)
     {
         var line = codeLines[i].Trim();
-        if (line.Contains("=") && !line.StartsWith("//"))
+
+        // Парсим объявления с присваиванием: int x = ...; int[] arr = ...;
+        if (line.Contains("=") && !line.StartsWith("//") && !line.StartsWith("using ") && !line.Contains("static void Main"))
         {
             var parts = line.Split('=', StringSplitOptions.RemoveEmptyEntries);
-            if (parts.Length > 0)
+            if (parts.Length >= 2)
             {
                 var decl = parts[0].Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
                 if (decl.Length >= 2)
@@ -1556,20 +1655,145 @@ private Dictionary<string, string> ParseVariableTypes(string[] codeLines)
                 }
             }
         }
+
+        // Парсим объявления в for-циклах: for (int i = 0; ...) или for (int[] arr = ...)
+        if (line.Contains("for "))
+        {
+            // Извлекаем часть между ( и ;
+            var parenStart = line.IndexOf('(');
+            var parenEnd = line.IndexOf(';', parenStart >= 0 ? parenStart : 0);
+            if (parenStart >= 0 && parenEnd > parenStart)
+            {
+                var initPart = line.Substring(parenStart + 1, parenEnd - parenStart - 1).Trim();
+
+                // Проверяем объявление переменной: int i или int[] arr
+                var declMatch = System.Text.RegularExpressions.Regex.Match(initPart, @"^(?:var|(?:(?:int|float|double|bool|char|string|long|short|byte|uint|ulong|ushort|sbyte)(?:\[\])?))\s+(\w+)");
+                if (declMatch.Success)
+                {
+                    var varName = declMatch.Groups[1].Value;
+                    // Определяем тип
+                    if (initPart.Contains("int[]")) typeMap[varName] = "int[]";
+                    else if (initPart.Contains("float[]")) typeMap[varName] = "float[]";
+                    else if (initPart.Contains("double[]")) typeMap[varName] = "double[]";
+                    else if (initPart.Contains("string[]")) typeMap[varName] = "string[]";
+                    else if (initPart.Contains("bool[]")) typeMap[varName] = "bool[]";
+                    else if (initPart.Contains("int")) typeMap[varName] = "int";
+                    else if (initPart.Contains("float")) typeMap[varName] = "float";
+                    else if (initPart.Contains("double")) typeMap[varName] = "double";
+                    else if (initPart.Contains("string")) typeMap[varName] = "string";
+                    else if (initPart.Contains("bool")) typeMap[varName] = "bool";
+                }
+            }
+        }
     }
     return typeMap;
 }
 
+/// <summary>
+/// Подставляет новые значения входных переменных в модифицированный код.
+/// Ищет строки инициализации (например, "int[] arr = { 2, 4, 6, 1 };")
+/// и заменяет значения на новые из БД.
+/// </summary>
+private List<string> SubstituteInputValues(List<string> lines, Dictionary<string, (string Value, string Type, int LineNumber)> inputValues, Dictionary<string, string> variableTypes)
+{
+    var result = new List<string>();
+
+    for (int i = 0; i < lines.Count; i++)
+    {
+        var line = lines[i].Trim();
+
+        // Проверяем, является ли это строкой инициализации переменной
+        if (line.Contains("=") && !line.StartsWith("//") && !line.StartsWith("using ") && !line.StartsWith("static void Main"))
+        {
+            var parts = line.Split('=', 2, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length == 2)
+            {
+                var decl = parts[0].Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (decl.Length >= 2)
+                {
+                    var type = decl[0];
+                    var name = decl[1].TrimEnd(';');
+
+                    if (inputValues.TryGetValue(name, out var inputValue))
+                    {
+                        // Формируем новое значение
+                        string newValue;
+                        if (type.Contains("[]"))
+                        {
+                            // Массив: { 2, 4, 6, 1, 3 }
+                            newValue = $"{{ {inputValue.Value} }}";
+                        }
+                        else
+                        {
+                            // Скаляр: "value", 'c', etc.
+                            if (type == "string")
+                                newValue = $"\"{inputValue.Value}\"";
+                            else if (type == "char")
+                                newValue = $"'{inputValue.Value}'";
+                            else
+                                newValue = inputValue.Value;
+                        }
+
+                        // Заменяем часть после =
+                        var assignIndex = lines[i].IndexOf('=');
+                        var prefix = lines[i].Substring(0, assignIndex + 1);
+                        lines[i] = $"{prefix} {newValue};";
+                        _logger.LogInformation($"Substituted variable '{name}' with value '{newValue}' at line {i + 1}");
+                    }
+                }
+            }
+        }
+
+        result.Add(lines[i]);
+    }
+
+    return result;
+}
+
 private string DetermineTypeCast(string variableName, Dictionary<string, string> variableTypes)
 {
-    if (!variableTypes.TryGetValue(variableName, out var type))
-        return "";
+    // Сначала проверяем точное совпадение
+    if (variableTypes.TryGetValue(variableName, out var type))
+        return BuildTypeCast(type, false);
+
+    // Если нет точного совпадения, пробуем извлечь базовую переменную из индекса:
+    // arr[j] → arr, arr[j+1] → arr
+    var bracketMatch = System.Text.RegularExpressions.Regex.Match(variableName, @"^(\w+)\[");
+    if (bracketMatch.Success)
+    {
+        var baseName = bracketMatch.Groups[1].Value;
+        if (variableTypes.TryGetValue(baseName, out var baseType))
+            // Элемент массива — скаляр, поэтому false
+            return BuildTypeCast(baseType, true);
+    }
+
+    return "";
+}
+
+private string BuildTypeCast(string type, bool isElementAccess)
+{
+    if (isElementAccess)
+    {
+        // Элемент массива — убираем []
+        var scalarType = type.Replace("[]", "").Replace("[,]", "");
+        return scalarType switch
+        {
+            "int" => "(int)",
+            "float" => "(float)",
+            "double" => "(double)",
+            "char" => "(char)",
+            "string" => "(string)",
+            "bool" => "(bool)",
+            "long" => "(long)",
+            _ => ""
+        };
+    }
 
     if (type.EndsWith("[]"))
         return $"({type})";
     if (type.EndsWith("[,]"))
         return $"({type})";
-    
+
     // Скалярные типы
     return type switch
     {
@@ -1578,9 +1802,11 @@ private string DetermineTypeCast(string variableName, Dictionary<string, string>
         "double" => "(double)",
         "char" => "(char)",
         "string" => "(string)",
+        "bool" => "(bool)",
+        "long" => "(long)",
         _ => ""
     };
-        }
+}
 
         public async Task<string?> GetAlgorithmPictureUrlAsync(int algoId)
         {
